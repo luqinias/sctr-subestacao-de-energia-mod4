@@ -1,5 +1,25 @@
+# Agentes e especificação (ficam só na máquina local)
+.claude/
+.specify/
+specs/
+CLAUDE.md
+
+# Fontes do TR: no repositório fica só a versão final em PDF
+docs/*
+!docs/TR-04_Modulo4.pdf
+
+# .NET
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+
+# Python e Node
+__pycache__/
+.venv/
 node_modules/
+
+# Diversos
 *.tmp
 ~$*
-__pycache__/
-.claude/settings.local.json
