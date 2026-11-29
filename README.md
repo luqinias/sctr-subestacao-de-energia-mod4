@@ -46,6 +46,23 @@ dotnet run --project src/Filtros.App
 No WSL, use o SDK do Windows (`"/mnt/c/Program Files/dotnet/dotnet.exe"`), passando os caminhos
 no formato do Windows (`wslpath -w`). O SDK do .NET do Linux não compila Windows Forms.
 
+## Executar o módulo
+
+```bash
+dotnet run --project src/Filtros.App -- [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off]
+```
+
+- `--porta`: porta em que o módulo escuta os emissores (padrão 5400).
+- `--m3`: endereço do Módulo 3 (padrão `127.0.0.1:5300`).
+- `--ntp`: servidor NTP do aviso de relógio (padrão `time.windows.com`; `off` desliga). O aviso aparece
+  quando o relógio local está a mais de 100 ms do servidor. No Windows, ative o serviço de horário antes
+  da demonstração (`net start w32time` e `w32tm /resync`, como administrador).
+
+A janela segue a Figura 2.4.3.1 do TR: ❶ estado do servidor, do enlace e do NTP; ❷ condições, uma thread
+cada; ❸ botões; ❹ editor com validação a cada tecla; ❺ contadores por IED; ❻ emissores; ❼ log;
+❽ latências p99 e filas. O menu **Testes** tem a injeção de falha (T10), o atraso artificial que enche a
+fila de uma condição (T6) e a medição de speedup com 1 thread e N threads (T15).
+
 ## Simuladores (testes de integração)
 
 ```bash

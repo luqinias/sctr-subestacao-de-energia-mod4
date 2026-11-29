@@ -7,6 +7,7 @@ using Filtros.Core.Saida;
 using Filtros.Net.Condicoes;
 using Filtros.Net.Recepcao;
 using Filtros.Net.Saida;
+using Filtros.Net.Tempo;
 
 namespace Filtros.Net;
 
@@ -16,6 +17,9 @@ public sealed record ConfiguracaoModulo4
     public ConfiguracaoRecepcao Recepcao { get; init; } = new();
 
     public ConfiguracaoEmissorM3 EmissorM3 { get; init; } = new();
+
+    /// <summary>Servidor NTP para o aviso de relógio (req. 3.6); null desliga a verificação.</summary>
+    public string? ServidorNtp { get; init; }
 }
 
 /// <summary>
@@ -38,6 +42,7 @@ public sealed class Modulo4 : IDisposable
         var processador = new ProcessadorRecepcao(Contadores, Emissores, Log, Gerencia);
         Servidor = new ServidorRecepcao(config.Recepcao, processador, Emissores, Log);
         EmissorM3 = new EmissorModulo3(config.EmissorM3, FilaSaida, Contadores, Log, LatenciaEnvio, DadosRelatorio);
+        Ntp = new VerificadorNtp(config.ServidorNtp, Log);
     }
 
     public Contadores Contadores { get; }
@@ -60,11 +65,14 @@ public sealed class Modulo4 : IDisposable
 
     public EmissorModulo3 EmissorM3 { get; }
 
+    public VerificadorNtp Ntp { get; }
+
     /// <summary>TR Tabela 2.4.2.1, E3: inicia a aceitadora, o watchdog e a thread de saída.</summary>
     public void Inicia()
     {
         Servidor.Inicia();
         EmissorM3.Inicia();
+        Ntp.Inicia();
         Log.Info("Módulo 4 iniciado");
     }
 
@@ -76,7 +84,46 @@ public sealed class Modulo4 : IDisposable
         var ok = Servidor.Para(Resta());
         ok &= Gerencia.EncerraTodas(Resta());
         ok &= EmissorM3.Para(Resta());
+        Ntp.Para();
         return ok;
+    }
+
+    /// <summary>Cópia do estado para a interface (TR Evento 6, passo 1).</summary>
+    public InstantaneoModulo Instantaneo()
+    {
+        var contadores = Contadores.Instantaneo();
+        var agora = System.Diagnostics.Stopwatch.GetTimestamp();
+        var freq = (double)System.Diagnostics.Stopwatch.Frequency;
+        var condicoes = Gerencia.Condicoes.Select(c => new InstantaneoCondicao(
+            c.Id, c.Descricao, c.Expressao.TiposAplicaveis, c.Estado, c.IdThread, c.Avaliados,
+            contadores.OcorrenciasPorCondicao.GetValueOrDefault(c.Id), contadores.SuprimidosPorCondicao.GetValueOrDefault(c.Id),
+            c.IntervaloMinimoMs, c.Fila.Quantidade, c.Fila.Descartados)).ToArray();
+        var emissores = Emissores.Todos
+            .Select(e => new InstantaneoEmissor(e.Chave, e.Modulo, e.IdOrigem, e.Estado, (agora - e.UltimoVistoTicks) / freq, e.PacotesPerdidos, e.IdConexao))
+            .OrderBy(e => e.Modulo, StringComparer.Ordinal).ThenBy(e => e.IdOrigem)
+            .ToArray();
+        var conexoes = Servidor.Conexoes;
+        return new InstantaneoModulo(
+            DateTimeOffset.Now,
+            Servidor.Estado,
+            Servidor.PortaEfetiva,
+            Servidor.UltimoErro,
+            EmissorM3.Estado,
+            EmissorM3.Destino,
+            EmissorM3.SeqSaida,
+            conexoes.Count(c => c.Estado is EstadoConexao.Ativa or EstadoConexao.Atrasada or EstadoConexao.Identificada),
+            conexoes.Count(c => c.Estado != EstadoConexao.Encerrada),
+            contadores,
+            condicoes,
+            emissores,
+            LatenciaAvaliacao.PercentilMs(99),
+            LatenciaEnvio.PercentilMs(99),
+            FilaSaida.Quantidade,
+            FilaSaida.Capacidade,
+            Log.Perdidas,
+            Ntp.Estado,
+            Ntp.DesvioMs,
+            Ntp.Servidor);
     }
 
     /// <summary>Dados do 104/2 a partir de uma cópia consistente (TR Evento 7, passo 2.b).</summary>
@@ -103,6 +150,7 @@ public sealed class Modulo4 : IDisposable
         Servidor.Dispose();
         EmissorM3.Dispose();
         Gerencia.Dispose();
+        Ntp.Dispose();
         FilaSaida.Dispose();
     }
 }
