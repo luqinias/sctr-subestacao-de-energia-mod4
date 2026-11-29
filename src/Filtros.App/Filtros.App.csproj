@@ -6,6 +6,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Filtros.App</RootNamespace>
     <AssemblyName>Filtros</AssemblyName>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <ApplicationDefaultFont>Segoe UI, 9pt</ApplicationDefaultFont>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Filtros.Core\Filtros.Core.csproj" />
