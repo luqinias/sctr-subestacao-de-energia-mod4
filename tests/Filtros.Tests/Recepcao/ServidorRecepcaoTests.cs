@@ -38,7 +38,7 @@ public sealed class ServidorRecepcaoTests : IDisposable
             var texto = new StringBuilder();
             for (var seq = 1; seq <= porConexao; seq++)
             {
-                texto.Append(Pacotes.P991(id, seq)).Append('\n');
+                texto.Append(LinhasContrato.P991(id, seq)).Append('\n');
             }
 
             await c.GetStream().WriteAsync(Encoding.UTF8.GetBytes(texto.ToString()));
@@ -61,11 +61,11 @@ public sealed class ServidorRecepcaoTests : IDisposable
     {
         using var c = await Conecta();
         var s = c.GetStream();
-        await Envia(s, Pacotes.P991(1, 1));
+        await Envia(s, LinhasContrato.P991(1, 1));
         await s.WriteAsync(Encoding.UTF8.GetBytes("{\"tipo\":\"99/1\",\"ver\n"));
         await s.WriteAsync(new byte[] { 0x7B, 0xFF, 0xFE, 0x7D, 0x0A }); // UTF-8 inválido
         await s.WriteAsync(Encoding.UTF8.GetBytes(new string('x', 70 * 1024) + "\n"));
-        await Envia(s, Pacotes.P991(1, 2));
+        await Envia(s, LinhasContrato.P991(1, 2));
 
         Espera(() => _contadores.Instantaneo().RecebidosTotal == 2, 3000);
         Assert.Equal(3, _contadores.Instantaneo().DescartadosInvalidos);
@@ -77,7 +77,7 @@ public sealed class ServidorRecepcaoTests : IDisposable
     public async Task T9_emissor_sem_pacotes_e_perdido_em_ate_3_5_s()
     {
         using var c = await Conecta();
-        await Envia(c.GetStream(), Pacotes.HB("1", 7, 1));
+        await Envia(c.GetStream(), LinhasContrato.HB("1", 7, 1));
         Espera(() => _contadores.Instantaneo().RecebidosTotal == 1, 2000);
         var relogio = Stopwatch.StartNew();
 
@@ -95,7 +95,7 @@ public sealed class ServidorRecepcaoTests : IDisposable
     public async Task Conexao_fechada_pelo_emissor_libera_a_thread()
     {
         var c = await Conecta();
-        await Envia(c.GetStream(), Pacotes.HB("6", 3, 1));
+        await Envia(c.GetStream(), LinhasContrato.HB("6", 3, 1));
         Espera(() => _contadores.Instantaneo().RecebidosTotal == 1, 2000);
 
         c.Dispose();
@@ -111,7 +111,7 @@ public sealed class ServidorRecepcaoTests : IDisposable
         using var c = await Conecta();
         for (var seq = 1; seq <= 5; seq++)
         {
-            await Envia(c.GetStream(), Pacotes.HB("2", 1, seq));
+            await Envia(c.GetStream(), LinhasContrato.HB("2", 1, seq));
             await Task.Delay(1000);
         }
 
@@ -131,7 +131,7 @@ public sealed class ServidorRecepcaoTests : IDisposable
             {
                 while (!parar.IsCancellationRequested)
                 {
-                    await Envia(c.GetStream(), Pacotes.P991(i + 1, ++seq));
+                    await Envia(c.GetStream(), LinhasContrato.P991(i + 1, ++seq));
                 }
             }
             catch (IOException)

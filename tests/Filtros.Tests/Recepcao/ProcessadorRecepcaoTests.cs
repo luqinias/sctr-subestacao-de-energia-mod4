@@ -24,7 +24,7 @@ public class ProcessadorRecepcaoTests
     [Fact]
     public void T2_um_pacote_de_cada_tipo()
     {
-        foreach (var linha in Pacotes.UmDeCadaTipo())
+        foreach (var linha in LinhasContrato.UmDeCadaTipo())
         {
             _proc.Processa(Encoding.UTF8.GetBytes(linha), null, 1);
         }
@@ -40,13 +40,13 @@ public class ProcessadorRecepcaoTests
     [Fact]
     public void T3_entradas_invalidas_sao_contadas_e_os_validos_seguem()
     {
-        Processa(Pacotes.P991(1, 1));
+        Processa(LinhasContrato.P991(1, 1));
         Processa("""{"tipo":"99/1","versao":1,"modulo":"1","idOrigem":1,"seq""");             // truncada
         Processa("""{"tipo":"999/9","versao":1,"modulo":"1","idOrigem":1,"seq":2,"ts":1}"""); // tipo desconhecido
-        Processa(Pacotes.P991(1, 3).Replace("\"ia\":", "\"campoExtra\":1,\"ia\":", StringComparison.Ordinal));
-        Processa(Pacotes.P991(1, 4).Replace("\"ia\":12.4,", "", StringComparison.Ordinal));  // sem ia
+        Processa(LinhasContrato.P991(1, 3).Replace("\"ia\":", "\"campoExtra\":1,\"ia\":", StringComparison.Ordinal));
+        Processa(LinhasContrato.P991(1, 4).Replace("\"ia\":12.4,", "", StringComparison.Ordinal));  // sem ia
         _proc.LinhaGrande(null, 64 * 1024);
-        Processa(Pacotes.P991(1, 5));
+        Processa(LinhasContrato.P991(1, 5));
 
         var s = _contadores.Instantaneo();
         Assert.Equal(3, s.DescartadosInvalidos);
@@ -58,8 +58,8 @@ public class ProcessadorRecepcaoTests
     [Fact]
     public void T9_lacuna_de_seq_100_para_105_conta_quatro_perdidos()
     {
-        Processa(Pacotes.P991(2, 100));
-        Processa(Pacotes.P991(2, 105));
+        Processa(LinhasContrato.P991(2, 100));
+        Processa(LinhasContrato.P991(2, 105));
 
         Assert.Equal(4, _emissores.Todos.Single().PacotesPerdidos);
     }
@@ -67,9 +67,9 @@ public class ProcessadorRecepcaoTests
     [Fact]
     public void Seq_menor_e_reinicio_sem_lacuna_falsa()
     {
-        Processa(Pacotes.P991(2, 500));
-        Processa(Pacotes.P991(2, 1));
-        Processa(Pacotes.P991(2, 2));
+        Processa(LinhasContrato.P991(2, 500));
+        Processa(LinhasContrato.P991(2, 1));
+        Processa(LinhasContrato.P991(2, 2));
 
         Assert.Equal(0, _emissores.Todos.Single().PacotesPerdidos);
         Assert.Equal(3, _contadores.Instantaneo().RecebidosTotal);
@@ -79,21 +79,21 @@ public class ProcessadorRecepcaoTests
     public void T17_duplicatas_e_versao()
     {
         // 99/1 repetido com o mesmo seq.
-        Processa(Pacotes.P991(1, 10));
-        Processa(Pacotes.P991(1, 10));
+        Processa(LinhasContrato.P991(1, 10));
+        Processa(LinhasContrato.P991(1, 10));
         // 102/10 reenviado 3 vezes com o mesmo idComando e seq novos.
-        Processa(Pacotes.P10210(seq: 20, idComando: "2-20"));
-        Processa(Pacotes.P10210(seq: 21, idComando: "2-20"));
-        Processa(Pacotes.P10210(seq: 22, idComando: "2-20"));
+        Processa(LinhasContrato.P10210(seq: 20, idComando: "2-20"));
+        Processa(LinhasContrato.P10210(seq: 21, idComando: "2-20"));
+        Processa(LinhasContrato.P10210(seq: 22, idComando: "2-20"));
         // 102/11 repetido pelo Módulo 6 a cada reenvio.
-        Processa(Pacotes.P10211(seq: 30, idComando: "2-20"));
-        Processa(Pacotes.P10211(seq: 31, idComando: "2-20"));
-        Processa(Pacotes.P10211(seq: 32, idComando: "2-20"));
+        Processa(LinhasContrato.P10211(seq: 30, idComando: "2-20"));
+        Processa(LinhasContrato.P10211(seq: 31, idComando: "2-20"));
+        Processa(LinhasContrato.P10211(seq: 32, idComando: "2-20"));
         // versao 2 de dois emissores, dois pacotes cada.
-        Processa(Pacotes.P991(3, 1, versao: 2));
-        Processa(Pacotes.P991(3, 2, versao: 2));
-        Processa(Pacotes.P991(4, 1, versao: 2));
-        Processa(Pacotes.P991(4, 2, versao: 2));
+        Processa(LinhasContrato.P991(3, 1, versao: 2));
+        Processa(LinhasContrato.P991(3, 2, versao: 2));
+        Processa(LinhasContrato.P991(4, 1, versao: 2));
+        Processa(LinhasContrato.P991(4, 2, versao: 2));
 
         var s = _contadores.Instantaneo();
         Assert.Equal(1 + 2 + 2, s.Duplicados);
@@ -108,8 +108,8 @@ public class ProcessadorRecepcaoTests
     public void Mesmo_idComando_em_tipos_diferentes_nao_e_duplicata()
     {
         // O mesmo idComando no 102/10 (M2) e no 102/11 (M6) vem de emissores distintos.
-        Processa(Pacotes.P10210(seq: 1, idComando: "2-1"));
-        Processa(Pacotes.P10211(seq: 1, idComando: "2-1"));
+        Processa(LinhasContrato.P10210(seq: 1, idComando: "2-1"));
+        Processa(LinhasContrato.P10211(seq: 1, idComando: "2-1"));
 
         Assert.Equal(0, _contadores.Instantaneo().Duplicados);
     }
@@ -123,7 +123,7 @@ public class ProcessadorRecepcaoTests
         {
             for (var seq = 1; seq <= porEmissor; seq++)
             {
-                Processa(Pacotes.P991(id, seq));
+                Processa(LinhasContrato.P991(id, seq));
             }
         });
 
@@ -145,7 +145,7 @@ public class ProcessadorRecepcaoTests
 }
 
 /// <summary>Linhas NDJSON no formato do Contrato de Pacotes v1.1.</summary>
-internal static class Pacotes
+internal static class LinhasContrato
 {
     public static string P991(int idMU, long seq, int versao = 1, double ia = 12.4) =>
         $$"""{"tipo":"99/1","versao":{{versao}},"modulo":"1","idOrigem":{{idMU}},"seq":{{seq}},"ts":1792790360271,"idMU":{{idMU}},"idAtivo":"ALIM-03","modo":"NORMAL","janelaMs":100,"nPontos":64,"ia":{{ia.ToString(System.Globalization.CultureInfo.InvariantCulture)}},"ib":12.1,"ic":12.6}""";
