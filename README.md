@@ -66,6 +66,11 @@ e a queda programada do Módulo 3 dos testes T8 e T16 (`--derrubar-em 10 --derru
 Com o WSL em modo de rede espelhado (`networkingMode=mirrored`), os simuladores no WSL e o módulo
 no Windows se comunicam por `127.0.0.1` nos dois sentidos.
 
+**Medições de tempo:** o relógio do WSL 2 pode divergir alguns por cento do relógio do Windows (medido:
+um intervalo de 1000 ms do Windows aparece como ~920 ms no WSL). Para conferir os intervalos do 1/1 e do
+104/2 (testes T8 e T16), rode o `mock_modulo3.py` com o Python do Windows ou no computador do Módulo 3.
+Os testes automatizados (`dotnet test`) medem esses intervalos no próprio Windows.
+
 ## Estado
 
 Em construção (Entrega 2).

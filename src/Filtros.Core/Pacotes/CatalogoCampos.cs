@@ -27,6 +27,10 @@ public static class CatalogoCampos
 
     private static readonly FrozenDictionary<string, IReadOnlyList<DefinicaoCampo>> PorTipo = Monta();
 
+    private static readonly FrozenDictionary<string, string> NomesCanonicos = PorTipo.Values
+        .SelectMany(c => c).Select(c => c.Nome).Distinct(StringComparer.Ordinal)
+        .ToFrozenDictionary(n => n, n => n, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Tipos tratados pelo módulo (os 8 da porta 5400).</summary>
     public static IReadOnlyList<string> Tipos => Contrato.TiposRecebidos;
 
@@ -56,6 +60,12 @@ public static class CatalogoCampos
 
         return null;
     }
+
+    /// <summary>
+    /// Grafia do campo no contrato, sem diferenciar maiúsculas de minúsculas (ex.: "IA" → "ia", como no exemplo
+    /// "IA > 300" do enunciado do professor). Null se nenhum campo do catálogo tem esse nome.
+    /// </summary>
+    public static string? NomeCanonico(string nome) => NomesCanonicos.GetValueOrDefault(nome);
 
     /// <summary>Tipos filtráveis que contêm o campo como filtrável (base da inferência de tipos, TR 3.4.2.1).</summary>
     public static IReadOnlyList<string> TiposComCampoFiltravel(string nome) =>
