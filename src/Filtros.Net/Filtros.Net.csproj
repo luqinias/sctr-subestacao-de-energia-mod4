@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Rede e threads: servidor 5400, receptores, condições, emissor ao Módulo 3 e watchdog. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Filtros.Net</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Filtros.Core\Filtros.Core.csproj" />
+    <InternalsVisibleTo Include="Filtros.Tests" />
+  </ItemGroup>
+</Project>

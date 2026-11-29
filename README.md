@@ -32,10 +32,40 @@ docs/
 
 ## Requisitos
 
-- .NET 8 SDK (a interface Windows Forms roda no Windows 10/11).
-- Python 3.11 ou superior para os simuladores.
+- Windows 10/11 com o .NET 8 SDK (`winget install Microsoft.DotNet.SDK.8`).
+- Python 3.11 ou superior para os simuladores (Windows, Linux ou WSL).
+
+## Compilar e testar
+
+```bash
+dotnet build Filtros.sln
+dotnet test Filtros.sln
+dotnet run --project src/Filtros.App
+```
+
+No WSL, use o SDK do Windows (`"/mnt/c/Program Files/dotnet/dotnet.exe"`), passando os caminhos
+no formato do Windows (`wslpath -w`). O SDK do .NET do Linux não compila Windows Forms.
+
+## Simuladores (testes de integração)
+
+```bash
+cd tests/integracao
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # jsonschema, para validar o 104/1 e o 104/2
+
+# Mock do Módulo 3 na porta 5300: valida os pacotes e mede os intervalos do 1/1 e do 104/2
+.venv/bin/python mock_modulo3.py --porta 5300
+
+# Emissores na porta 5400: 10 MUs em modo evento (99/2 a cada 1 ms), Módulo 2, 10 chaves e Módulo 3
+.venv/bin/python sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1
+```
+
+Use `--help` em cada script para ver as opções, inclusive a injeção de falhas dos testes T3, T9 e T17
+(`--injetar truncado,utf8,grande,tipo-desconhecido,campo-extra,sem-campo,lacuna,parar-mu,duplicata,reenvio,versao2`)
+e a queda programada do Módulo 3 dos testes T8 e T16 (`--derrubar-em 10 --derrubar-por 5`).
+
+Com o WSL em modo de rede espelhado (`networkingMode=mirrored`), os simuladores no WSL e o módulo
+no Windows se comunicam por `127.0.0.1` nos dois sentidos.
 
 ## Estado
 
-Em construção (Entrega 2). As instruções de compilação, execução e testes serão
-completadas junto com o código.
+Em construção (Entrega 2).
