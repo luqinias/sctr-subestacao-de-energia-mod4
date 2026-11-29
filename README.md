@@ -49,7 +49,7 @@ no formato do Windows (`wslpath -w`). O SDK do .NET do Linux não compila Window
 ## Executar o módulo
 
 ```bash
-dotnet run --project src/Filtros.App -- [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off]
+dotnet run --project src/Filtros.App -- [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off] [--condicoes arquivo|off] [--udp]
 ```
 
 - `--porta`: porta em que o módulo escuta os emissores (padrão 5400).
@@ -57,6 +57,9 @@ dotnet run --project src/Filtros.App -- [--porta 5400] [--m3 host[:5300]] [--ntp
 - `--ntp`: servidor NTP do aviso de relógio (padrão `time.windows.com`; `off` desliga). O aviso aparece
   quando o relógio local está a mais de 100 ms do servidor. No Windows, ative o serviço de horário antes
   da demonstração (`net start w32time` e `w32tm /resync`, como administrador).
+- `--condicoes`: arquivo das condições (padrão `%LOCALAPPDATA%\Modulo4\condicoes.json`; `off` desliga).
+  O arquivo é gravado a cada cadastro ou remoção; ao reabrir, as condições voltam ativas com ids novos.
+- `--udp`: também escuta datagramas UDP na porta de recepção (contingência do contrato).
 
 A janela segue a Figura 2.4.3.1 do TR: ❶ estado do servidor, do enlace e do NTP; ❷ condições, uma thread
 cada; ❸ botões; ❹ editor com validação a cada tecla; ❺ contadores por IED; ❻ emissores; ❼ log;
@@ -88,6 +91,35 @@ um intervalo de 1000 ms do Windows aparece como ~920 ms no WSL). Para conferir o
 104/2 (testes T8 e T16), rode o `mock_modulo3.py` com o Python do Windows ou no computador do Módulo 3.
 Os testes automatizados (`dotnet test`) medem esses intervalos no próprio Windows.
 
+## Roteiro de reprodução (testes T1 a T17 do TR)
+
+1. Compile e rode os testes automatizados: `dotnet test Filtros.sln` (cerca de 10 s; todos devem passar).
+2. Suba o mock do Módulo 3 (`mock_modulo3.py --porta 5300`) e o módulo (`dotnet run --project src/Filtros.App`).
+   Confira ESCUTANDO e CONECTADO no painel ❶.
+3. Cadastre `ia > 15 && idMU == 3` no editor ❹: idCondicao 1 e tipos 99/1 e 99/2.
+4. Envie a carga: `sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1`.
+5. Siga a tabela.
+
+| Teste | Automatizado (`dotnet test`) | Na demonstração |
+|---|---|---|
+| T1 Conexões simultâneas | `ServidorRecepcaoTests.T1_*` | Passo 4: 22 emissores ATIVOS no painel ❻ |
+| T2 Interpretação dos tipos | `ProcessadorRecepcaoTests.T2_*` | Condições sobre `estado`, `acao`, `funcao` e `modo == "MANUTENCAO"` (simulador com `--manutencao`) |
+| T3 Entradas inválidas | `ServidorRecepcaoTests.T3_*`, `ProcessadorRecepcaoTests.T3_*` | `--injetar truncado,utf8,grande,tipo-desconhecido,campo-extra,sem-campo`: descartes no log ❼ |
+| T4 Linguagem | `ValidadorCondicaoTests.T4_*` | Digitar condições inválidas no editor ❹ (código e coluna do erro) |
+| T5 Inferência de tipos | `ValidadorCondicaoTests.T5_*` | `ia > 15 && estado == "ABERTA"` (inatingível); `ia > 15` com 101/1 marcado (contraditória) |
+| T6 Rajada e antirrajada | `GerenciaCondicoesTests.T6_*`, `Antirrajada_*` | Passo 4 com 10 condições; menu Testes › Atrasar a condição (fila cheia) |
+| T7 Cadastro sob carga | `GerenciaCondicoesTests.T7_*`, `Cadastro_durante_a_rajada_*` | Adicionar, pausar, retomar e remover durante o passo 4 |
+| T8 Enlace com o Módulo 3 | `EmissorModulo3Tests.T8_*` | `mock_modulo3.py --derrubar-em 10 --derrubar-por 5` (Python do Windows, ver Medições de tempo) |
+| T9 Emissor perdido e lacunas | `ServidorRecepcaoTests.T9_*`, `ProcessadorRecepcaoTests.T9_*` | `--injetar parar-mu,lacuna`: MU 7 PERDIDO e 4 perdidos no MU 2 (painel ❻) |
+| T10 Isolamento de falha | `GerenciaCondicoesTests.T10_*` | Menu Testes › Injetar falha: só a condição selecionada vai a FALHA |
+| T11 Conformidade do 104/1 | `EmissorModulo3Tests.T11_*`, `PacotesSaidaTests` | O mock valida cada 104/1 contra `schemas/104-1.schema.json` |
+| T12 Contadores | `Modulo4Tests.T12_*`, `ContadoresTests` | Totais do painel ❺ (soma por IED = ocorrências) |
+| T13 Encerramento e persistência | `Fase8Tests.T13_*`, `ServidorRecepcaoTests.T13_*` | Fechar sob carga e reabrir: condições de volta com ids novos; `--udp` com `sim_emissores.py --udp` |
+| T14 Porta ocupada | `ServidorRecepcaoTests.T14_*` | Abrir duas instâncias: a segunda mostra ERRO e tenta a cada 500 ms |
+| T15 Latência, speedup e interface | `HistogramaLatenciaTests`, `InterfaceSuporteTests` | Barra ❽ (p99) durante o passo 4; menu Testes › Medir speedup; aviso de NTP no painel ❶ |
+| T16 Relatório 104/2 | `Modulo4Tests.T12_e_T16_*`, `EmissorModulo3Tests.T8_e_T16_*` | O mock valida cada 104/2 e mede o intervalo (500 ± 50 ms) |
+| T17 Duplicatas e versão | `ProcessadorRecepcaoTests.T17_*` | `--injetar duplicata,reenvio,versao2`: duplicados no painel ❺ e um aviso por emissor no log |
+
 ## Estado
 
-Em construção (Entrega 2).
+Código completo das fases 1 a 8 (Entrega 2). Falta a validação do roteiro por um colega (req. 3.5 do TR).

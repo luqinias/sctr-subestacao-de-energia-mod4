@@ -1,6 +1,7 @@
 using System.Globalization;
 using Filtros.Core;
 using Filtros.Net;
+using Filtros.Net.Persistencia;
 using Filtros.Net.Recepcao;
 using Filtros.Net.Saida;
 
@@ -9,10 +10,12 @@ namespace Filtros.App;
 internal static class Program
 {
     private const string Uso =
-        "Uso: Filtros.exe [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off]\n\n" +
-        "  --porta  porta em que o Módulo 4 escuta os emissores (padrão 5400)\n" +
-        "  --m3     endereço do Módulo 3 (padrão 127.0.0.1:5300)\n" +
-        "  --ntp    servidor NTP para o aviso de relógio (padrão time.windows.com; off desliga)";
+        "Uso: Filtros.exe [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off] [--condicoes arquivo|off] [--udp]\n\n" +
+        "  --porta      porta em que o Módulo 4 escuta os emissores (padrão 5400)\n" +
+        "  --m3         endereço do Módulo 3 (padrão 127.0.0.1:5300)\n" +
+        "  --ntp        servidor NTP para o aviso de relógio (padrão time.windows.com; off desliga)\n" +
+        "  --condicoes  arquivo das condições gravadas (padrão %LOCALAPPDATA%\\Modulo4\\condicoes.json; off desliga)\n" +
+        "  --udp        também escuta datagramas UDP na porta de recepção (contingência do contrato)";
 
     /// <summary>Ponto de entrada do Módulo 4 (TR-04 v1.2, Tabela 2.4.2.1, E1: carrega a configuração).</summary>
     [STAThread]
@@ -42,6 +45,8 @@ internal static class Program
         var hostM3 = "127.0.0.1";
         var portaM3 = Contrato.PortaModulo3;
         string? ntp = "time.windows.com";
+        string? condicoes = ArquivoCondicoes.CaminhoPadrao;
+        var udp = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -64,6 +69,13 @@ internal static class Program
                     var servidor = Valor();
                     ntp = servidor.Equals("off", StringComparison.OrdinalIgnoreCase) ? null : servidor;
                     break;
+                case "--condicoes":
+                    var arquivo = Valor();
+                    condicoes = arquivo.Equals("off", StringComparison.OrdinalIgnoreCase) ? null : arquivo;
+                    break;
+                case "--udp":
+                    udp = true;
+                    break;
                 default:
                     throw new ArgumentException($"Argumento desconhecido: {args[i]}");
             }
@@ -74,6 +86,8 @@ internal static class Program
             Recepcao = new ConfiguracaoRecepcao { Porta = porta },
             EmissorM3 = new ConfiguracaoEmissorM3 { Host = hostM3, Porta = portaM3 },
             ServidorNtp = ntp,
+            ArquivoCondicoes = condicoes,
+            Udp = udp,
         };
     }
 

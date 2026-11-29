@@ -33,6 +33,12 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
         _ids = ids ?? new GeradorIdCondicao();
     }
 
+    /// <summary>Disparado depois de cadastrar ou remover (para a persistência, req. 2.15). Roda na thread que chamou.</summary>
+    public event Action? Alterada;
+
+    /// <summary>Maior idCondicao já gerado na sessão.</summary>
+    public int UltimoId => _ids.Ultimo;
+
     /// <summary>Condições existentes (cópia do vetor atual).</summary>
     public IReadOnlyList<CondicaoAtiva> Condicoes => Volatile.Read(ref _vetor);
 
@@ -62,6 +68,7 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
         }
 
         _amb.Log.Info($"Condição {condicao.Id} cadastrada: {condicao.Descricao} (tipos {string.Join(", ", condicao.Expressao.TiposAplicaveis)}; intervalo mínimo {intervaloMinimoMs} ms)");
+        Alterada?.Invoke();
         return new(condicao, []);
     }
 
@@ -115,6 +122,7 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
         _amb.Log.Info(terminou
             ? $"Condição {id} removida"
             : $"Condição {id} removida; a thread ainda não terminou");
+        Alterada?.Invoke();
         return true;
     }
 

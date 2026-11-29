@@ -5,6 +5,7 @@ using Filtros.Core.Estatistica;
 using Filtros.Core.Registro;
 using Filtros.Core.Saida;
 using Filtros.Net.Condicoes;
+using Filtros.Net.Persistencia;
 using Filtros.Net.Recepcao;
 using Filtros.Net.Saida;
 using Filtros.Net.Tempo;
@@ -20,6 +21,12 @@ public sealed record ConfiguracaoModulo4
 
     /// <summary>Servidor NTP para o aviso de relógio (req. 3.6); null desliga a verificação.</summary>
     public string? ServidorNtp { get; init; }
+
+    /// <summary>Arquivo das condições (req. 2.15, P3); null desliga a persistência.</summary>
+    public string? ArquivoCondicoes { get; init; }
+
+    /// <summary>Escuta também datagramas UDP na porta de recepção (contingência, req. 2.16, P3).</summary>
+    public bool Udp { get; init; }
 }
 
 /// <summary>
@@ -28,11 +35,22 @@ public sealed record ConfiguracaoModulo4
 /// </summary>
 public sealed class Modulo4 : IDisposable
 {
+    private readonly ConteudoArquivoCondicoes? _gravado;
+    private bool _persistindo;
+
     public Modulo4(ConfiguracaoModulo4? config = null, GeradorIdCondicao? ids = null)
     {
         config ??= new ConfiguracaoModulo4();
         Contadores = new Contadores();
         Log = new RegistroLog();
+        if (config.ArquivoCondicoes is { } caminho)
+        {
+            // E1: carrega as condições gravadas; os ids novos começam depois do maior já usado (US6).
+            Arquivo = new ArquivoCondicoes(caminho, Log);
+            _gravado = Arquivo.Le();
+            ids ??= new GeradorIdCondicao(_gravado?.UltimoId ?? 0);
+        }
+
         Emissores = new RegistroEmissores();
         FilaSaida = new FilaLimitada<Notificacao104>(Contrato.CapacidadeFilaSaida);
         LatenciaAvaliacao = new HistogramaLatencia();
@@ -43,7 +61,17 @@ public sealed class Modulo4 : IDisposable
         Servidor = new ServidorRecepcao(config.Recepcao, processador, Emissores, Log);
         EmissorM3 = new EmissorModulo3(config.EmissorM3, FilaSaida, Contadores, Log, LatenciaEnvio, DadosRelatorio);
         Ntp = new VerificadorNtp(config.ServidorNtp, Log);
+        if (config.Udp)
+        {
+            Udp = new ReceptorUdp(config.Recepcao.Porta, processador, Log, config.Recepcao.TamanhoMaximoLinhaBytes);
+        }
     }
+
+    /// <summary>Persistência das condições, ou null se desligada.</summary>
+    public ArquivoCondicoes? Arquivo { get; }
+
+    /// <summary>Contingência UDP, ou null se desligada.</summary>
+    public ReceptorUdp? Udp { get; }
 
     public Contadores Contadores { get; }
 
@@ -73,6 +101,8 @@ public sealed class Modulo4 : IDisposable
         Servidor.Inicia();
         EmissorM3.Inicia();
         Ntp.Inicia();
+        Udp?.Inicia();
+        RecarregaCondicoes();
         Log.Info("Módulo 4 iniciado");
     }
 
@@ -81,12 +111,54 @@ public sealed class Modulo4 : IDisposable
     {
         var inicio = DateTime.UtcNow;
         TimeSpan Resta() => prazo - (DateTime.UtcNow - inicio) is var r && r > TimeSpan.Zero ? r : TimeSpan.Zero;
+        // E6: grava as condições antes de encerrar as threads (depois o vetor fica vazio).
+        if (_persistindo)
+        {
+            _persistindo = false;
+            Gerencia.Alterada -= GravaCondicoes;
+            GravaCondicoes();
+        }
+
+        Udp?.Para();
         var ok = Servidor.Para(Resta());
         ok &= Gerencia.EncerraTodas(Resta());
         ok &= EmissorM3.Para(Resta());
         Ntp.Para();
         return ok;
     }
+
+    private void RecarregaCondicoes()
+    {
+        if (Arquivo is null || _persistindo)
+        {
+            return;
+        }
+
+        var recarregadas = 0;
+        foreach (var c in _gravado?.Condicoes ?? [])
+        {
+            var r = Gerencia.Cadastra(c.Texto, c.TiposDeclarados, c.IntervaloMinimoMs);
+            if (r.Sucesso)
+            {
+                recarregadas++;
+            }
+            else
+            {
+                Log.Erro($"Condição gravada recusada na recarga: {c.Texto} ({string.Join("; ", r.Erros)})");
+            }
+        }
+
+        if (_gravado is not null)
+        {
+            Log.Info($"{recarregadas} condição(ões) recarregada(s) de {Arquivo.Caminho}");
+        }
+
+        _persistindo = true;
+        Gerencia.Alterada += GravaCondicoes;
+        GravaCondicoes();
+    }
+
+    private void GravaCondicoes() => Arquivo?.Grava(Gerencia, Gerencia.UltimoId);
 
     /// <summary>Cópia do estado para a interface (TR Evento 6, passo 1).</summary>
     public InstantaneoModulo Instantaneo()
@@ -151,6 +223,7 @@ public sealed class Modulo4 : IDisposable
         EmissorM3.Dispose();
         Gerencia.Dispose();
         Ntp.Dispose();
+        Udp?.Dispose();
         FilaSaida.Dispose();
     }
 }

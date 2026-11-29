@@ -59,12 +59,13 @@ public sealed class Modulo4Tests : IDisposable
         _modulo.Gerencia.Cadastra("ia > 15 && idMU == 3", intervaloMinimoMs: 0);
         _modulo.Gerencia.Cadastra("estado == \"ABERTA\"");
 
-        // 10 MUs (ia 20 nos ímpares, 10 nos pares) e 2 chaves, 500 pacotes cada, em paralelo.
+        // 10 MUs (ia 20 nos ímpares, 10 nos pares) e 2 chaves, 300 pacotes cada, em paralelo. A condição 1 recebe
+        // 3000 pacotes, abaixo da fila de 4096: as contagens exatas não dependem da velocidade da máquina.
         await Task.WhenAll(Enumerable.Range(1, 12).Select(async id =>
         {
             using var c = await Conecta();
             var texto = new StringBuilder();
-            for (var seq = 1; seq <= 500; seq++)
+            for (var seq = 1; seq <= PorConexao; seq++)
             {
                 texto.Append(id <= 10
                     ? LinhasContrato.P991(id, seq, ia: id % 2 == 1 ? 20 : 10)
@@ -72,27 +73,29 @@ public sealed class Modulo4Tests : IDisposable
             }
 
             await c.GetStream().WriteAsync(Encoding.UTF8.GetBytes(texto.ToString()));
-            Espera(() => _modulo.Contadores.Instantaneo().RecebidosTotal >= 12 * 500);
+            Espera(() => _modulo.Contadores.Instantaneo().RecebidosTotal >= 12 * PorConexao, oQue: "receber tudo");
         }));
 
-        // Cálculo offline: cond 1 = 5 MUs ímpares × 500; cond 2 = MU 3 × 500; cond 3 = 2 chaves × 500.
-        Espera(() => _modulo.Contadores.Instantaneo().OcorrenciasTotal == 2500 + 500 + 1000);
-        Espera(() => _modulo.FilaSaida.Quantidade == 0);
+        // Cálculo offline: cond 1 = 5 MUs ímpares; cond 2 = só o MU 3; cond 3 = as 2 chaves.
+        const long c1 = 5 * PorConexao, c2 = PorConexao, c3 = 2 * PorConexao;
+        Espera(() => _modulo.Contadores.Instantaneo().OcorrenciasTotal == c1 + c2 + c3, oQue: "avaliar tudo");
+        Espera(() => _modulo.FilaSaida.Quantidade == 0, oQue: "esvaziar a fila de saída");
         var s = _modulo.Contadores.Instantaneo();
-        Assert.Equal(6000, s.RecebidosTotal);
-        Assert.Equal(2500, s.OcorrenciasPorCondicao[1]);
-        Assert.Equal(500, s.OcorrenciasPorCondicao[2]);
-        Assert.Equal(1000, s.OcorrenciasPorCondicao[3]);
+        Assert.Equal(12 * PorConexao, s.RecebidosTotal);
+        Assert.Equal(c1, s.OcorrenciasPorCondicao[1]);
+        Assert.Equal(c2, s.OcorrenciasPorCondicao[2]);
+        Assert.Equal(c3, s.OcorrenciasPorCondicao[3]);
+        Assert.Equal(0, s.DescartadosFilaCondicao);
         Assert.Equal(s.OcorrenciasTotal, s.OcorrenciasPorIED.Values.Sum());                                    // invariante (i)
         Assert.Equal(s.OcorrenciasTotal, s.Enviados104 + s.Suprimidos104 + s.DescartadosFilaSaida);         // invariante (ii)
 
         // O próximo 104/2 traz os mesmos totais.
         var ultimo = _mock.DoTipo("104/2").Count;
-        Espera(() => _mock.DoTipo("104/2").Count > ultimo);
+        Espera(() => _mock.DoTipo("104/2").Count > ultimo, oQue: "receber o próximo 104/2");
         var rel = _mock.DoTipo("104/2")[^1].Pacote;
-        Assert.Equal(6000, rel.GetProperty("pacotesRecebidos").GetInt64());
-        Assert.Equal(4000, rel.GetProperty("totalOcorrencias").GetInt64());
-        Assert.Equal(4000, rel.GetProperty("porIED").EnumerateArray().Sum(i => i.GetProperty("ocorrencias").GetInt64()));
+        Assert.Equal(12 * PorConexao, rel.GetProperty("pacotesRecebidos").GetInt64());
+        Assert.Equal(c1 + c2 + c3, rel.GetProperty("totalOcorrencias").GetInt64());
+        Assert.Equal(c1 + c2 + c3, rel.GetProperty("porIED").EnumerateArray().Sum(i => i.GetProperty("ocorrencias").GetInt64()));
         Assert.Equal(3, rel.GetProperty("condicoes").GetArrayLength());
     }
 
@@ -115,12 +118,14 @@ public sealed class Modulo4Tests : IDisposable
 
     private static Task Envia(TcpClient c, string linha) => c.GetStream().WriteAsync(Encoding.UTF8.GetBytes(linha + "\n")).AsTask();
 
-    private static void Espera(Func<bool> condicao, int limiteMs = 5000)
+    private const int PorConexao = 300;
+
+    private static void Espera(Func<bool> condicao, int limiteMs = 10_000, string oQue = "condição")
     {
         var relogio = Stopwatch.StartNew();
         while (!condicao())
         {
-            Assert.True(relogio.ElapsedMilliseconds < limiteMs, $"Condição não atendida em {limiteMs} ms.");
+            Assert.True(relogio.ElapsedMilliseconds < limiteMs, $"Não conseguiu {oQue} em {limiteMs} ms.");
             Thread.Sleep(5);
         }
     }

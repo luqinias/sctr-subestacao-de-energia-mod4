@@ -11,6 +11,8 @@ Todo emissor envia o heartbeat 1/1 a cada 1 s e reconecta a cada 500 ms.
 Exemplo (roteiro da seção 3.7 do TR):
   python3 sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1
 
+Com --udp, cada pacote vai em um datagrama UDP para a mesma porta (contingência do contrato, teste T13).
+
 Injeção de falhas para os testes T3, T9 e T17 (--injetar, lista separada por vírgula):
   truncado, utf8, grande, tipo-desconhecido, campo-extra, sem-campo   (T3)
   lacuna, parar-mu                                                     (T9)
@@ -92,6 +94,11 @@ class Emissor(threading.Thread):
         return self.parar_geral.is_set() or self.parar_proprio.is_set()
 
     def conecta(self) -> None:
+        if self.args.udp:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((self.args.host, self.args.porta))  # destino padrão dos datagramas
+            self.sock = s
+            return
         while not self.parado():
             try:
                 s = socket.create_connection((self.args.host, self.args.porta), timeout=2)
@@ -109,7 +116,10 @@ class Emissor(threading.Thread):
         if self.sock is None:
             return False
         try:
-            self.sock.sendall(dados)
+            if self.args.udp:
+                self.sock.send(dados)  # um JSON por datagrama
+            else:
+                self.sock.sendall(dados)
             return True
         except OSError:
             self.fecha()
@@ -378,6 +388,7 @@ def le_argumentos() -> argparse.Namespace:
     p.add_argument("--periodo-protecao", type=float, default=5.0, help="segundos entre eventos do M2")
     p.add_argument("--periodo-manual", type=float, default=10.0, help="segundos entre comandos do M3")
     p.add_argument("--manutencao", action="store_true", help="chave 1 em modo MANUTENCAO")
+    p.add_argument("--udp", action="store_true", help="envia datagramas UDP em vez de usar TCP (contingência)")
     p.add_argument("--duracao", type=float, default=0, help="segundos de execução (0 = até Ctrl+C)")
     p.add_argument("--injetar", default="", help="falhas a injetar: " + ", ".join(sorted(INJECOES)))
     p.add_argument("--atraso-injecao", type=float, default=2.0, help="segundos até injetar (padrão 2)")
