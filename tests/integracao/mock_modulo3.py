@@ -11,7 +11,7 @@ Para os testes T8 e T16, --derrubar-em S --derrubar-por S fecha o servidor e a c
 S segundos e o reabre depois do tempo indicado.
 
 Exemplo (roteiro da seção 3.7 do TR):
-  python3 mock_modulo3.py --porta 5300
+  py mock_modulo3.py --porta 5300
 """
 
 from __future__ import annotations

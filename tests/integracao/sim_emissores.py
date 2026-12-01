@@ -9,7 +9,7 @@ Abre uma conexão TCP por emissor, como no Contrato de Pacotes v1.1 (TR-04 v1.2,
 Todo emissor envia o heartbeat 1/1 a cada 1 s e reconecta a cada 500 ms.
 
 Exemplo (roteiro da seção 3.7 do TR):
-  python3 sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1
+  py sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1
 
 Com --udp, cada pacote vai em um datagrama UDP para a mesma porta (contingência do contrato, teste T13).
 
