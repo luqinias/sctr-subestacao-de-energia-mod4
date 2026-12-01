@@ -8,6 +8,9 @@ CLAUDE.md
 docs/*
 !docs/TR-04_Modulo4.pdf
 
+# Guia de estudo para a defesa (material pessoal, só local)
+docs/estudo/
+
 # .NET
 bin/
 obj/
