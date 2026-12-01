@@ -32,34 +32,52 @@ docs/
 
 ## Requisitos
 
-- Windows 10/11 com o .NET 8 SDK (`winget install Microsoft.DotNet.SDK.8`).
-- Python 3.11 ou superior para os simuladores (Windows, Linux ou WSL).
+Tudo roda no Windows 10/11:
+
+- .NET 8 SDK: `winget install Microsoft.DotNet.SDK.8`
+- Python 3.11 ou superior para os simuladores: `winget install Python.Python.3.12` (o comando `py` vem junto)
+
+Os comandos abaixo são para o PowerShell, a partir da pasta do repositório.
 
 ## Compilar e testar
 
-```bash
+```powershell
 dotnet build Filtros.sln
 dotnet test Filtros.sln
-dotnet run --project src/Filtros.App
 ```
-
-No WSL, use o SDK do Windows (`"/mnt/c/Program Files/dotnet/dotnet.exe"`), passando os caminhos
-no formato do Windows (`wslpath -w`). O SDK do .NET do Linux não compila Windows Forms.
 
 ## Executar o módulo
 
-```bash
-dotnet run --project src/Filtros.App -- [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off] [--condicoes arquivo|off] [--udp]
+```powershell
+dotnet run --project src\Filtros.App
 ```
 
-- `--porta`: porta em que o módulo escuta os emissores (padrão 5400).
-- `--m3`: endereço do Módulo 3 (padrão `127.0.0.1:5300`).
-- `--ntp`: servidor NTP do aviso de relógio (padrão `time.windows.com`; `off` desliga). O aviso aparece
-  quando o relógio local está a mais de 100 ms do servidor. No Windows, ative o serviço de horário antes
-  da demonstração (`net start w32time` e `w32tm /resync`, como administrador).
-- `--condicoes`: arquivo das condições (padrão `%LOCALAPPDATA%\Modulo4\condicoes.json`; `off` desliga).
-  O arquivo é gravado a cada cadastro ou remoção; ao reabrir, as condições voltam ativas com ids novos.
-- `--udp`: também escuta datagramas UDP na porta de recepção (contingência do contrato).
+Opções (depois de `--`), todas opcionais:
+
+| Opção | Padrão | Para quê |
+|---|---|---|
+| `--porta 5400` | 5400 | Porta em que o módulo escuta os emissores |
+| `--m3 IP:5300` | `127.0.0.1:5300` | Endereço do Módulo 3 (o IP do supervisório é informado no dia; não fica fixo no código) |
+| `--ntp servidor` ou `--ntp off` | `time.windows.com` | Aviso de relógio fora de sincronia (mais de 100 ms) |
+| `--condicoes arquivo` ou `--condicoes off` | `%LOCALAPPDATA%\Modulo4\condicoes.json` | Condições gravadas a cada cadastro ou remoção; ao reabrir, voltam ativas com ids novos |
+| `--udp` | desligado | Também escuta datagramas UDP na porta de recepção (contingência do contrato) |
+
+Exemplos:
+
+```powershell
+# Supervisório em outro computador da rede
+dotnet run --project src\Filtros.App -- --m3 192.168.0.20:5300
+
+# Laboratório sem internet, sem gravar condições e com a contingência UDP
+dotnet run --project src\Filtros.App -- --ntp off --condicoes off --udp
+```
+
+Antes da demonstração, ligue o serviço de horário do Windows (PowerShell como administrador):
+
+```powershell
+net start w32time
+w32tm /resync
+```
 
 A janela segue a Figura 2.4.3.1 do TR: ❶ estado do servidor, do enlace e do NTP; ❷ condições, uma thread
 cada; ❸ botões; ❹ editor com validação a cada tecla; ❺ contadores por IED; ❻ emissores; ❼ log;
@@ -68,33 +86,37 @@ fila de uma condição (T6) e a medição de speedup com 1 thread e N threads (T
 
 ## Simuladores (testes de integração)
 
-```bash
-cd tests/integracao
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # jsonschema, para validar o 104/1 e o 104/2
+Uma vez, para criar o ambiente Python (instala o `jsonschema`, que valida o 104/1 e o 104/2):
 
-# Mock do Módulo 3 na porta 5300: valida os pacotes e mede os intervalos do 1/1 e do 104/2
-.venv/bin/python mock_modulo3.py --porta 5300
-
-# Emissores na porta 5400: 10 MUs em modo evento (99/2 a cada 1 ms), Módulo 2, 10 chaves e Módulo 3
-.venv/bin/python sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1
+```powershell
+cd tests\integracao
+py -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-Use `--help` em cada script para ver as opções, inclusive a injeção de falhas dos testes T3, T9 e T17
-(`--injetar truncado,utf8,grande,tipo-desconhecido,campo-extra,sem-campo,lacuna,parar-mu,duplicata,reenvio,versao2`)
-e a queda programada do Módulo 3 dos testes T8 e T16 (`--derrubar-em 10 --derrubar-por 5`).
+Depois, cada um em um terminal (o módulo também precisa estar aberto):
 
-Com o WSL em modo de rede espelhado (`networkingMode=mirrored`), os simuladores no WSL e o módulo
-no Windows se comunicam por `127.0.0.1` nos dois sentidos.
+```powershell
+# Mock do Módulo 3 na porta 5300: valida os pacotes e mede os intervalos do 1/1 e do 104/2
+.venv\Scripts\python mock_modulo3.py --porta 5300
 
-**Medições de tempo:** o relógio do WSL 2 pode divergir alguns por cento do relógio do Windows (medido:
-um intervalo de 1000 ms do Windows aparece como ~920 ms no WSL). Para conferir os intervalos do 1/1 e do
-104/2 (testes T8 e T16), rode o `mock_modulo3.py` com o Python do Windows ou no computador do Módulo 3.
-Os testes automatizados (`dotnet test`) medem esses intervalos no próprio Windows.
+# Emissores na porta 5400: 10 MUs em modo evento (99/2 a cada 1 ms), Módulo 2, 10 chaves e Módulo 3
+.venv\Scripts\python sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1
+```
+
+Use `--help` em cada script para ver as opções, inclusive:
+
+- falhas dos testes T3, T9 e T17: `--injetar truncado,utf8,grande,tipo-desconhecido,campo-extra,sem-campo,lacuna,parar-mu,duplicata,reenvio,versao2`
+- queda programada do Módulo 3 (T8 e T16): `--derrubar-em 10 --derrubar-por 5`
+- datagramas UDP em vez de TCP (T13): `sim_emissores.py --udp`
+
+O kit de conexão do Módulo 3 (`servidor_teste.py`, do colega do Módulo 3) também serve de supervisório de teste
+na porta 5300.
 
 ## Roteiro de reprodução (testes T1 a T17 do TR)
 
 1. Compile e rode os testes automatizados: `dotnet test Filtros.sln` (cerca de 10 s; todos devem passar).
-2. Suba o mock do Módulo 3 (`mock_modulo3.py --porta 5300`) e o módulo (`dotnet run --project src/Filtros.App`).
+2. Suba o mock do Módulo 3 (`mock_modulo3.py --porta 5300`) e o módulo (`dotnet run --project src\Filtros.App`).
    Confira ESCUTANDO e CONECTADO no painel ❶.
 3. Cadastre `ia > 15 && idMU == 3` no editor ❹: idCondicao 1 e tipos 99/1 e 99/2.
 4. Envie a carga: `sim_emissores.py --mus 10 --chaves 10 --evento --taxa-ms 1`.
@@ -109,7 +131,7 @@ Os testes automatizados (`dotnet test`) medem esses intervalos no próprio Windo
 | T5 Inferência de tipos | `ValidadorCondicaoTests.T5_*` | `ia > 15 && estado == "ABERTA"` (inatingível); `ia > 15` com 101/1 marcado (contraditória) |
 | T6 Rajada e antirrajada | `GerenciaCondicoesTests.T6_*`, `Antirrajada_*` | Passo 4 com 10 condições; menu Testes › Atrasar a condição (fila cheia) |
 | T7 Cadastro sob carga | `GerenciaCondicoesTests.T7_*`, `Cadastro_durante_a_rajada_*` | Adicionar, pausar, retomar e remover durante o passo 4 |
-| T8 Enlace com o Módulo 3 | `EmissorModulo3Tests.T8_*` | `mock_modulo3.py --derrubar-em 10 --derrubar-por 5` (Python do Windows, ver Medições de tempo) |
+| T8 Enlace com o Módulo 3 | `EmissorModulo3Tests.T8_*` | `mock_modulo3.py --derrubar-em 10 --derrubar-por 5` |
 | T9 Emissor perdido e lacunas | `ServidorRecepcaoTests.T9_*`, `ProcessadorRecepcaoTests.T9_*` | `--injetar parar-mu,lacuna`: MU 7 PERDIDO e 4 perdidos no MU 2 (painel ❻) |
 | T10 Isolamento de falha | `GerenciaCondicoesTests.T10_*` | Menu Testes › Injetar falha: só a condição selecionada vai a FALHA |
 | T11 Conformidade do 104/1 | `EmissorModulo3Tests.T11_*`, `PacotesSaidaTests` | O mock valida cada 104/1 contra `schemas/104-1.schema.json` |
