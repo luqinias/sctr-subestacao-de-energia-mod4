@@ -78,8 +78,17 @@ public sealed class Conexao
 
     internal void RegistraPacoteValido(Emissor emissor, long agoraTicks)
     {
-        Volatile.Write(ref _ultimoVistoTicks, agoraTicks);
         Interlocked.Increment(ref _pacotesRecebidos);
+        RegistraEmissor(emissor, agoraTicks);
+    }
+
+    /// <summary>
+    /// Pacote com cabeçalho válido deste emissor (válido, ou de tipo desconhecido, ou com corpo incompleto): a
+    /// conexão passa a trazer o emissor e fica viva. Não conta em <see cref="PacotesRecebidos"/>.
+    /// </summary>
+    internal void RegistraEmissor(Emissor emissor, long agoraTicks)
+    {
+        Volatile.Write(ref _ultimoVistoTicks, agoraTicks);
         lock (_lockEmissores)
         {
             _emissores.Add(emissor);
@@ -94,6 +103,14 @@ public sealed class Conexao
     }
 
     internal void RegistraLinhaInvalida() => Interlocked.Increment(ref _linhasInvalidas);
+
+    /// <summary>
+    /// Chegou uma linha completa (válida ou não): a conexão está viva e o watchdog não a fecha. A vivacidade do
+    /// emissor continua dependendo de pacote válido (<see cref="RegistraPacoteValido"/>), e o estado ATRASADA só
+    /// volta a ATIVA com pacote válido. Sem isso, um emissor que manda só linhas inválidas por 3 s perderia a
+    /// conexão, contrariando o req. 1.1 (descartar sem derrubar a conexão).
+    /// </summary>
+    internal void RenovaVivacidade(long agoraTicks) => Volatile.Write(ref _ultimoVistoTicks, agoraTicks);
 
     internal void AtualizaBytes(long total) => Interlocked.Exchange(ref _bytesRecebidos, total);
 

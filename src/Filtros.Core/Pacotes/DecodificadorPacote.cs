@@ -29,7 +29,11 @@ public enum StatusDecodificacao
     CampoObrigatorioAusente,
 }
 
-/// <summary>Status e, quando houver, o pacote decodificado e um detalhe para o log.</summary>
+/// <summary>
+/// Status e, quando houver, o pacote decodificado e um detalhe para o log. Em <see cref="StatusDecodificacao.TipoDesconhecido"/>
+/// e <see cref="StatusDecodificacao.CampoObrigatorioAusente"/> o pacote traz só o cabeçalho (sem campos do corpo),
+/// para o receptor registrar o seq do emissor.
+/// </summary>
 public readonly record struct ResultadoDecodificacao(StatusDecodificacao Status, Pacote? Pacote, string? Detalhe)
 {
     /// <summary>Linhas que contam em descartadosInvalidos (TR Tabela 3.4.5.1).</summary>
@@ -116,7 +120,9 @@ public static class DecodificadorPacote
             }
             else if (def.Obrigatorio)
             {
-                return Falha(StatusDecodificacao.CampoObrigatorioAusente, $"{tipo} sem o campo obrigatório \"{def.Nome}\"");
+                // Devolve só o cabeçalho: o seq conta para o emissor, mas o pacote não é avaliado (ajuste 23).
+                var soCabecalho = new Pacote(tipo, (int)versao, modulo, (int)idOrigem, seq, ts, []);
+                return new(StatusDecodificacao.CampoObrigatorioAusente, soCabecalho, $"{tipo} sem o campo obrigatório \"{def.Nome}\"");
             }
         }
 

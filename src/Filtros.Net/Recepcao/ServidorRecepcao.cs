@@ -229,6 +229,9 @@ public sealed class ServidorRecepcao : IDisposable
                     break;
                 }
 
+                // Qualquer linha completa mantém a conexão viva; o emissor só é renovado por pacote válido.
+                conexao.RenovaVivacidade(agora);
+
                 if (resultado == ResultadoLeitura.LinhaGrande)
                 {
                     _processador.LinhaGrande(conexao, _config.TamanhoMaximoLinhaBytes);
