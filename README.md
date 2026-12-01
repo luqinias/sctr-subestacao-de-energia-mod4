@@ -84,6 +84,33 @@ cada; ❸ botões; ❹ editor com validação a cada tecla; ❺ contadores por I
 ❽ latências p99 e filas. O menu **Testes** tem a injeção de falha (T10), o atraso artificial que enche a
 fila de uma condição (T6) e a medição de speedup com 1 thread e N threads (T15).
 
+### Encerrar o módulo e liberar as portas
+
+Feche a janela (ou **Arquivo › Sair**): o módulo encerra as threads e libera a porta 5400. Se a porta continuar
+ocupada (janela esquecida aberta, programa travado, simulador em outro terminal), a próxima instância mostra
+`Servidor: ERRO` no painel ❶. Para ver quem está usando as portas do projeto e encerrar:
+
+```powershell
+# Quem está escutando nas portas 5400 (Módulo 4) e 5300 (Módulo 3 / mock)
+Get-NetTCPConnection -LocalPort 5400,5300 -State Listen -ErrorAction SilentlyContinue |
+  ForEach-Object { Get-Process -Id $_.OwningProcess } | Select-Object Id, ProcessName, StartTime
+
+# Encerra o Módulo 4 aberto
+Stop-Process -Name Filtros
+
+# Encerra o que estiver segurando a porta 5400 (qualquer processo)
+Get-NetTCPConnection -LocalPort 5400 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess }
+```
+
+Os simuladores Python param com **Ctrl+C** no terminal deles (ou sozinhos, com `--duracao`). Se ficou algum
+rodando em segundo plano:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -match 'sim_emissores|mock_modulo3|servidor_teste' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId }
+```
+
 ## Simuladores (testes de integração)
 
 Uma vez, para criar o ambiente Python (instala o `jsonschema`, que valida o 104/1 e o 104/2):
