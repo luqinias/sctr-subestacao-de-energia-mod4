@@ -92,6 +92,29 @@ public sealed class ServidorRecepcaoTests : IDisposable
     }
 
     [Fact]
+    public async Task T3_so_linhas_invalidas_por_mais_de_3_s_nao_fecham_a_conexao()
+    {
+        // Como o invalidos.py do kit do Módulo 3: um válido e depois só lixo, a cada 0,5 s, por 4 s.
+        using var c = await Conecta();
+        await Envia(c.GetStream(), LinhasContrato.P991(9, 1));
+        Espera(() => _contadores.Instantaneo().RecebidosTotal == 1, 2000);
+        for (var i = 0; i < 8; i++)
+        {
+            await Task.Delay(500);
+            await Envia(c.GetStream(), "ola mundo");
+        }
+
+        var conexao = _servidor.Conexoes.Single();
+        Assert.NotEqual(EstadoConexao.Perdida, conexao.Estado);
+        Assert.NotEqual(EstadoConexao.Encerrada, conexao.Estado);
+        Assert.Equal(EstadoEmissor.Perdido, _emissores.Todos.Single().Estado); // emissor: só pacote válido conta
+
+        await Envia(c.GetStream(), LinhasContrato.P991(9, 2));
+        Espera(() => _contadores.Instantaneo().RecebidosTotal == 2, 2000);
+        Assert.Equal(8, _contadores.Instantaneo().DescartadosInvalidos);
+    }
+
+    [Fact]
     public async Task Conexao_fechada_pelo_emissor_libera_a_thread()
     {
         var c = await Conecta();

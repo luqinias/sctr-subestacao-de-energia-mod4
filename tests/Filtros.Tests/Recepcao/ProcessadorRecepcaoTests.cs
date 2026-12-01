@@ -53,6 +53,29 @@ public class ProcessadorRecepcaoTests
         Assert.Equal(1, s.IgnoradosTipoDesconhecido);
         Assert.Equal(3, s.RecebidosTotal);
         Assert.Equal(3, _log.Drena().Count(e => e.Nivel == NivelLog.Aviso));
+
+        // O 999/9 (seq 2) e o 99/1 sem ia (seq 4) chegaram: não são lacuna (ajuste 23, invalidos.py do kit do M3).
+        Assert.Equal(0, _emissores.Todos.Single().PacotesPerdidos);
+        Assert.Equal(5, _emissores.Todos.Single().UltimoSeq);
+    }
+
+    [Fact]
+    public void Cabecalho_valido_registra_o_seq_mesmo_ignorado_ou_descartado()
+    {
+        Processa("""{"tipo":"999/9","versao":1,"modulo":"6","idOrigem":4,"seq":7,"ts":1}""");
+        var emissor = _emissores.Todos.Single();
+        Assert.Equal(7, emissor.UltimoSeq);
+        Assert.Equal(EstadoEmissor.Ativo, emissor.Estado);
+        Assert.Equal(0, _contadores.Instantaneo().RecebidosTotal);
+
+        // Corpo incompleto com o mesmo seq: chegou de novo, então é duplicado (como no servidor_teste.py do M3).
+        Processa("""{"tipo":"102/1","versao":1,"modulo":"6","idOrigem":4,"seq":7,"ts":1,"idChave":4}""");
+        Processa("""{"tipo":"102/1","versao":1,"modulo":"6","idOrigem":4,"seq":8,"ts":1,"idChave":4}""");
+        var s = _contadores.Instantaneo();
+        Assert.Equal(1, s.Duplicados);
+        Assert.Equal(1, s.DescartadosInvalidos);
+        Assert.Equal(0, emissor.PacotesPerdidos);
+        Assert.Empty(_destino.Pacotes); // nada disso vai às condições
     }
 
     [Fact]

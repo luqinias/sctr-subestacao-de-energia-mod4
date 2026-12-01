@@ -73,38 +73,48 @@ public sealed class ProcessadorRecepcao
     {
         // c. JSON e cabeçalho; e. tipo tratado e campos obrigatórios do corpo.
         var r = DecodificadorPacote.Decodifica(linha);
+        if (r.Status == StatusDecodificacao.LinhaVazia)
+        {
+            return DesfechoLinha.Vazia;
+        }
+
+        if (r.Pacote is null)
+        {
+            // UTF-8, JSON ou cabeçalho inválidos: não há emissor confiável a quem atribuir o seq.
+            return Descarta(r, linha, conexao);
+        }
+
+        var pacote = r.Pacote;
+
+        // f. Emissor: vivacidade, seq e idComando. Todo pacote com cabeçalho válido conta aqui, inclusive o de tipo
+        // desconhecido e o de corpo incompleto: ele chegou, então o seq dele não pode virar lacuna (ajuste 23).
+        var emissor = _emissores.Obtem(pacote.Modulo, pacote.IdOrigem, pacote.ChaveEmissor);
+        var verificacao = emissor.Verifica(pacote.Seq, pacote.Tipo, pacote.IdComando, conexao?.Id ?? 0, chegadaTicks);
+        if (verificacao == VerificacaoSeq.Repetido)
+        {
+            conexao?.RegistraPacoteValido(emissor, chegadaTicks);
+            _contadores.RegistraDuplicado();
+            return DesfechoLinha.Duplicada;
+        }
+
         switch (r.Status)
         {
-            case StatusDecodificacao.LinhaVazia:
-                return DesfechoLinha.Vazia;
             case StatusDecodificacao.TipoDesconhecido:
+                conexao?.RegistraEmissor(emissor, chegadaTicks);
                 _contadores.RegistraIgnoradoTipoDesconhecido();
                 return DesfechoLinha.Ignorada;
             case StatusDecodificacao.Ok:
                 break;
             default:
-                conexao?.RegistraLinhaInvalida();
-                _contadores.RegistraDescartadoInvalido();
-                _log.Aviso($"Linha inválida descartada{Origem(conexao)}: {r.Detalhe} [{Trecho(linha)}]");
-                return DesfechoLinha.Descartada;
+                conexao?.RegistraEmissor(emissor, chegadaTicks);
+                return Descarta(r, linha, conexao);
         }
 
-        var pacote = r.Pacote!;
-
-        // f. Emissor: vivacidade, seq, versão e idComando.
-        var emissor = _emissores.Obtem(pacote.Modulo, pacote.IdOrigem, pacote.ChaveEmissor);
         conexao?.RegistraPacoteValido(emissor, chegadaTicks);
-        var verificacao = emissor.Verifica(pacote.Seq, pacote.Tipo, pacote.IdComando, conexao?.Id ?? 0, chegadaTicks);
         if (pacote.Versao > Contrato.VersaoSuportada && emissor.MarcaAvisoVersao())
         {
             _contadores.RegistraAvisoVersao();
             _log.Aviso($"Emissor {emissor.Chave} enviou versao {pacote.Versao} (suportada: {Contrato.VersaoSuportada}); campos conhecidos processados");
-        }
-
-        if (verificacao == VerificacaoSeq.Repetido)
-        {
-            _contadores.RegistraDuplicado();
-            return DesfechoLinha.Duplicada;
         }
 
         // g. Contadores de recebidos.
@@ -119,6 +129,14 @@ public sealed class ProcessadorRecepcao
         // i, j. Distribuição às condições.
         Destino.Publica(pacote, chegadaTicks);
         return DesfechoLinha.Publicada;
+    }
+
+    private DesfechoLinha Descarta(ResultadoDecodificacao r, ReadOnlySpan<byte> linha, Conexao? conexao)
+    {
+        conexao?.RegistraLinhaInvalida();
+        _contadores.RegistraDescartadoInvalido();
+        _log.Aviso($"Linha inválida descartada{Origem(conexao)}: {r.Detalhe} [{Trecho(linha)}]");
+        return DesfechoLinha.Descartada;
     }
 
     private static string Origem(Conexao? conexao) =>
