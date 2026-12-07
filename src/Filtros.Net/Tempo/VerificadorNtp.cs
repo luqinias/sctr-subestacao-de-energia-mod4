@@ -27,9 +27,25 @@ public enum EstadoNtp
 /// Aviso de relógio sem NTP (TR-04 v1.2, req. 3.6). Uma thread consulta um servidor SNTP (RFC 4330) a cada
 /// período e calcula o desvio do relógio local; acima do limite, a interface mostra o aviso. Medir o desvio é
 /// mais direto que interpretar a saída do <c>w32tm</c>, que muda com o idioma do Windows.
+/// <para>
+/// Só mede e avisa: quem acerta o relógio é o serviço de horário do sistema (<c>w32time</c> no Windows,
+/// configurado uma vez por <c>w32tm /config</c>). Cada consulta faz até <see cref="AmostrasPorConsulta"/> pedidos e
+/// usa o de menor atraso de ida e volta, como o próprio NTP: com o limite de 10 ms (decisão do grupo, 02/12/2026),
+/// uma amostra única pela internet oscila com a rota e o aviso piscaria sem motivo.
+/// </para>
 /// </summary>
 public sealed class VerificadorNtp : IDisposable
 {
+    /// <summary>Servidor comum a todos os módulos (decisão do grupo, 02/12/2026).</summary>
+    public const string ServidorPadrao = "a.ntp.br";
+
+    /// <summary>Desvio máximo aceito: o mesmo limite em que o Módulo 3 avisa na coluna "Δ relógio".</summary>
+    public const double LimitePadraoMs = 10;
+
+    public const int AmostrasPorConsulta = 4;
+
+    private const int TempoLimitePrimeiraMs = 2000;
+    private const int TempoLimiteDemaisMs = 500;
     private static readonly DateTime EpocaNtp = new(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     private readonly string? _servidor;
     private readonly TimeSpan _periodo;
@@ -41,7 +57,7 @@ public sealed class VerificadorNtp : IDisposable
     private long _desvioMicros;
 
     /// <param name="servidor">Servidor NTP ("host" ou "host:porta"; padrão da porta 123); null ou vazio desliga.</param>
-    public VerificadorNtp(string? servidor, RegistroLog log, TimeSpan? periodo = null, double limiteMs = 100)
+    public VerificadorNtp(string? servidor, RegistroLog log, TimeSpan? periodo = null, double limiteMs = LimitePadraoMs)
     {
         _servidor = string.IsNullOrWhiteSpace(servidor) ? null : servidor;
         _log = log;
@@ -112,7 +128,7 @@ public sealed class VerificadorNtp : IDisposable
                 _log.Registra(novo == EstadoNtp.Sincronizado ? NivelLog.Info : NivelLog.Aviso, novo switch
                 {
                     EstadoNtp.Sincronizado => $"Relógio sincronizado com {_servidor} (desvio {DesvioMs:0.#} ms)",
-                    EstadoNtp.Dessincronizado => $"Relógio fora de sincronia com {_servidor}: desvio de {DesvioMs:0} ms; latências fim a fim imprecisas",
+                    EstadoNtp.Dessincronizado => $"Relógio fora de sincronia com {_servidor}: desvio de {DesvioMs:0.#} ms (limite {_limiteMs:0.#} ms); latências fim a fim imprecisas",
                     _ => $"Servidor NTP {_servidor} sem resposta; não é possível confirmar a sincronia do relógio",
                 });
                 anterior = novo;
@@ -123,34 +139,88 @@ public sealed class VerificadorNtp : IDisposable
 
     private EstadoNtp Consulta()
     {
+        UdpClient udp;
         try
         {
-            using var udp = new UdpClient();
-            udp.Client.ReceiveTimeout = 2000;
+            udp = new UdpClient();
             var partes = _servidor!.Split(':', 2);
             udp.Connect(partes[0], partes.Length == 2 ? int.Parse(partes[1], System.Globalization.CultureInfo.InvariantCulture) : 123);
+        }
+        catch (SocketException)
+        {
+            return EstadoNtp.SemResposta;
+        }
+
+        using (udp)
+        {
+            // Melhor amostra = menor atraso de ida e volta (menos fila e assimetria de rota no desvio medido).
+            double? melhorDesvio = null;
+            var melhorAtraso = double.MaxValue;
+            for (var i = 0; i < AmostrasPorConsulta; i++)
+            {
+                udp.Client.ReceiveTimeout = i == 0 ? TempoLimitePrimeiraMs : TempoLimiteDemaisMs;
+                var amostra = UmaAmostra(udp);
+                if (amostra is null)
+                {
+                    if (i == 0)
+                    {
+                        return EstadoNtp.SemResposta; // nem a primeira respondeu: não insiste
+                    }
+
+                    continue;
+                }
+
+                var (desvio, atraso) = amostra.Value;
+                if (atraso < melhorAtraso)
+                {
+                    melhorAtraso = atraso;
+                    melhorDesvio = desvio;
+                }
+            }
+
+            if (melhorDesvio is not { } desvioLocal)
+            {
+                return EstadoNtp.SemResposta;
+            }
+
+            Interlocked.Exchange(ref _desvioMicros, (long)(desvioLocal * 1000));
+            return Math.Abs(desvioLocal) <= _limiteMs ? EstadoNtp.Sincronizado : EstadoNtp.Dessincronizado;
+        }
+    }
+
+    /// <summary>
+    /// Um pedido SNTP. Devolve o desvio do relógio local e o atraso de ida e volta ((t4 − t1) − (t3 − t2)), ou null
+    /// se não houve resposta. Respostas atrasadas de um pedido anterior são reconhecidas pelo carimbo de origem
+    /// (o servidor devolve o t1 do pedido) e ignoradas.
+    /// </summary>
+    private static (double DesvioLocalMs, double AtrasoMs)? UmaAmostra(UdpClient udp)
+    {
+        try
+        {
             var pedido = new byte[48];
             pedido[0] = 0x1B; // LI 0, versão 3, modo cliente
             var t1 = DateTime.UtcNow;
             EscreveTempo(pedido.AsSpan(40), t1);
             udp.Send(pedido, pedido.Length);
-            System.Net.IPEndPoint? remoto = null;
-            var resposta = udp.Receive(ref remoto);
-            var t4 = DateTime.UtcNow;
-            if (resposta.Length < 48)
+            while (true)
             {
-                return EstadoNtp.SemResposta;
-            }
+                System.Net.IPEndPoint? remoto = null;
+                var resposta = udp.Receive(ref remoto);
+                var t4 = DateTime.UtcNow;
+                if (resposta.Length < 48 || !resposta.AsSpan(24, 8).SequenceEqual(pedido.AsSpan(40, 8)))
+                {
+                    continue; // curta ou de outro pedido: espera a deste (o ReceiveTimeout limita a espera)
+                }
 
-            var t2 = LeTempo(resposta.AsSpan(32));
-            var t3 = LeTempo(resposta.AsSpan(40));
-            var desvioLocal = -DesvioServidorMenosLocalMs(t1, t2, t3, t4);
-            Interlocked.Exchange(ref _desvioMicros, (long)(desvioLocal * 1000));
-            return Math.Abs(desvioLocal) <= _limiteMs ? EstadoNtp.Sincronizado : EstadoNtp.Dessincronizado;
+                var t2 = LeTempo(resposta.AsSpan(32));
+                var t3 = LeTempo(resposta.AsSpan(40));
+                var atraso = ((t4 - t1) - (t3 - t2)).TotalMilliseconds;
+                return (-DesvioServidorMenosLocalMs(t1, t2, t3, t4), Math.Max(0, atraso));
+            }
         }
         catch (SocketException)
         {
-            return EstadoNtp.SemResposta;
+            return null;
         }
     }
 

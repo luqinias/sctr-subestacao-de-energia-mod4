@@ -27,6 +27,9 @@ public sealed record ConfiguracaoModulo4
 
     /// <summary>Escuta também datagramas UDP na porta de recepção (contingência, req. 2.16, P3).</summary>
     public bool Udp { get; init; }
+
+    /// <summary>Log em disco (melhoria fora do enunciado); null desliga.</summary>
+    public ConfiguracaoGravadorLog? Logs { get; init; }
 }
 
 /// <summary>
@@ -43,6 +46,11 @@ public sealed class Modulo4 : IDisposable
         config ??= new ConfiguracaoModulo4();
         Contadores = new Contadores();
         Log = new RegistroLog();
+        if (config.Logs is { } logs)
+        {
+            Gravador = new GravadorLog(logs, Log, Resumo);
+        }
+
         if (config.ArquivoCondicoes is { } caminho)
         {
             // E1: carrega as condições gravadas; os ids novos começam depois do maior já usado (US6).
@@ -60,6 +68,11 @@ public sealed class Modulo4 : IDisposable
         var processador = new ProcessadorRecepcao(Contadores, Emissores, Log, Gerencia);
         Servidor = new ServidorRecepcao(config.Recepcao, processador, Emissores, Log);
         EmissorM3 = new EmissorModulo3(config.EmissorM3, FilaSaida, Contadores, Log, LatenciaEnvio, DadosRelatorio);
+        if (Gravador is { } g && config.Logs!.RegistrarSaida)
+        {
+            EmissorM3.AoEnviar = g.RegistraEnviado;
+        }
+
         Ntp = new VerificadorNtp(config.ServidorNtp, Log);
         if (config.Udp)
         {
@@ -69,6 +82,9 @@ public sealed class Modulo4 : IDisposable
 
     /// <summary>Persistência das condições, ou null se desligada.</summary>
     public ArquivoCondicoes? Arquivo { get; }
+
+    /// <summary>Log em disco, ou null se desligado.</summary>
+    public GravadorLog? Gravador { get; }
 
     /// <summary>Contingência UDP, ou null se desligada.</summary>
     public ReceptorUdp? Udp { get; }
@@ -98,6 +114,7 @@ public sealed class Modulo4 : IDisposable
     /// <summary>TR Tabela 2.4.2.1, E3: inicia a aceitadora, o watchdog e a thread de saída.</summary>
     public void Inicia()
     {
+        Gravador?.Inicia(); // primeiro: o cabeçalho do arquivo vem antes de tudo
         Servidor.Inicia();
         EmissorM3.Inicia();
         Ntp.Inicia();
@@ -124,6 +141,12 @@ public sealed class Modulo4 : IDisposable
         ok &= Gerencia.EncerraTodas(Resta());
         ok &= EmissorM3.Para(Resta());
         Ntp.Para();
+        if (Gravador is not null)
+        {
+            Log.Info("Módulo 4 encerrado");
+            ok &= Gravador.Para(Resta() > TimeSpan.FromSeconds(1) ? Resta() : TimeSpan.FromSeconds(1));
+        }
+
         return ok;
     }
 
@@ -198,6 +221,25 @@ public sealed class Modulo4 : IDisposable
             Ntp.Servidor);
     }
 
+    /// <summary>
+    /// Linha de resumo do log em disco (a cada 60 s): os mesmos números do 104/2 e do painel, para conferir depois
+    /// o que o Módulo 3 recebeu (seq e pacotesRecebidos só crescem durante a execução).
+    /// </summary>
+    public string Resumo()
+    {
+        var c = Contadores.Instantaneo();
+        var emissores = Emissores.Todos;
+        var perdidos = emissores.Count(e => e.Estado == EstadoEmissor.Perdido);
+        static string I(FormattableString f) => f.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return I(
+            $"recebidos={c.RecebidosTotal}; descartados={c.DescartadosInvalidos}; ignorados={c.IgnoradosTipoDesconhecido}; ") +
+            I($"duplicados={c.Duplicados}; ocorrências={c.OcorrenciasTotal}; enviados 104/1={c.Enviados104}, 104/2={c.Enviados104_2}, ") +
+            I($"1/1={c.EnviadosHeartbeat}; relatórios descartados={c.RelatoriosDescartados}; seq de saída={EmissorM3.SeqSaida}; ") +
+            I($"enlace M3={EmissorM3.Estado} ({EmissorM3.Destino}, {EmissorM3.Conexoes} conexão(ões)); ") +
+            I($"emissores ativos={emissores.Count - perdidos}, perdidos={perdidos}; condições={Gerencia.Condicoes.Count}; ") +
+            I($"fila de saída={FilaSaida.Quantidade}/{FilaSaida.Capacidade}; NTP={Ntp.Estado} ({Ntp.DesvioMs:0.#} ms)");
+    }
+
     /// <summary>Dados do 104/2 a partir de uma cópia consistente (TR Evento 7, passo 2.b).</summary>
     public DadosRelatorio DadosRelatorio()
     {
@@ -224,6 +266,7 @@ public sealed class Modulo4 : IDisposable
         Gerencia.Dispose();
         Ntp.Dispose();
         Udp?.Dispose();
+        Gravador?.Dispose();
         FilaSaida.Dispose();
     }
 }

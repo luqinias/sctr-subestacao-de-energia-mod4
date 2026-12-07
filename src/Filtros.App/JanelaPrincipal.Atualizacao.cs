@@ -73,8 +73,8 @@ internal sealed partial class JanelaPrincipal
         // Req. 3.6: aviso quando o relógio não está sincronizado.
         (_ntp.Text, _ntp.ForeColor) = s.Ntp switch
         {
-            EstadoNtp.Sincronizado => ($"OK (desvio {Math.Abs(s.DesvioNtpMs):0} ms)", Estilo.Verde),
-            EstadoNtp.Dessincronizado => ($"FORA DE SINCRONIA (relógio local {Math.Abs(s.DesvioNtpMs) / 1000:0.00} s {(s.DesvioNtpMs < 0 ? "atrasado" : "adiantado")})", Estilo.Vermelho),
+            EstadoNtp.Sincronizado => ($"OK (desvio {Math.Abs(s.DesvioNtpMs):0.#} ms)", Estilo.Verde),
+            EstadoNtp.Dessincronizado => ($"FORA DE SINCRONIA (relógio local {TextoDesvio(Math.Abs(s.DesvioNtpMs))} {(s.DesvioNtpMs < 0 ? "atrasado" : "adiantado")})", Estilo.Vermelho),
             EstadoNtp.SemResposta => ($"SEM RESPOSTA ({s.ServidorNtp})", Estilo.Ambar),
             EstadoNtp.Desligado => ("DESLIGADO", Estilo.Cinza),
             _ => ("VERIFICANDO...", Estilo.Cinza),
@@ -254,6 +254,10 @@ internal sealed partial class JanelaPrincipal
     };
 
     /// <summary>chaveIED: idMU (número) ou "modulo#idOrigem".</summary>
+    /// <summary>Desvio em ms abaixo de 1 s (escala do limite de 10 ms); em segundos acima disso.</summary>
+    private static string TextoDesvio(double ms) =>
+        ms < 1000 ? $"{ms:0} ms" : $"{ms / 1000:0.00} s";
+
     private static string NomeIED(string ied)
     {
         if (int.TryParse(ied, out _))

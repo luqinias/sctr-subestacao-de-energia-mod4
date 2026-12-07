@@ -108,6 +108,12 @@ public sealed class EmissorModulo3 : IDisposable
 
     public string Destino => $"{_config.Host}:{_config.Porta}";
 
+    /// <summary>
+    /// Opcional: recebe uma cópia de cada linha enviada inteira (com o "\n"), na thread Emissor M3. Deve só
+    /// enfileirar (o <see cref="Persistencia.GravadorLog"/> com --registrar-saida). Definir antes de <see cref="Inicia"/>.
+    /// </summary>
+    public Action<byte[]>? AoEnviar { get; set; }
+
     public void Inicia()
     {
         if (_thread is not null)
@@ -297,6 +303,7 @@ public sealed class EmissorModulo3 : IDisposable
                 dados = dados[n..];
             }
 
+            AoEnviar?.Invoke(_buffer.WrittenSpan.ToArray());
             return true;
         }
         catch (SocketException e)

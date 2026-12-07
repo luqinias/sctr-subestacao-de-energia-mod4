@@ -29,32 +29,75 @@ public class InterfaceSuporteTests
 
     [Theory]
     [InlineData(0, EstadoNtp.Sincronizado)]
-    [InlineData(-30, EstadoNtp.Sincronizado)]
+    [InlineData(-5, EstadoNtp.Sincronizado)]
+    [InlineData(30, EstadoNtp.Dessincronizado)] // passou do limite de 10 ms (decisão do grupo, 02/12/2026)
     [InlineData(500, EstadoNtp.Dessincronizado)]
     public void Verificador_contra_servidor_ntp_local(int adiantamentoServidorMs, EstadoNtp esperado)
     {
         using var servidor = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         var porta = ((IPEndPoint)servidor.Client.LocalEndPoint!).Port;
-        var thread = new Thread(() =>
-        {
-            IPEndPoint? cliente = null;
-            var pedido = servidor.Receive(ref cliente);
-            var resposta = new byte[48];
-            resposta[0] = 0x1C; // versão 3, modo servidor
-            var agora = DateTime.UtcNow.AddMilliseconds(adiantamentoServidorMs);
-            EscreveTempo(resposta.AsSpan(32), agora);
-            EscreveTempo(resposta.AsSpan(40), agora);
-            pedido.AsSpan(40, 8).CopyTo(resposta.AsSpan(24));
-            servidor.Send(resposta, resposta.Length, cliente);
-        }) { IsBackground = true };
-        thread.Start();
+        var thread = ServidorNtpFalso(servidor, _ => (adiantamentoServidorMs, 0));
 
         using var v = new VerificadorNtp($"127.0.0.1:{porta}", new RegistroLog());
         var estado = v.ConsultaAgora();
 
         Assert.Equal(esperado, estado);
-        Assert.InRange(-v.DesvioMs, adiantamentoServidorMs - 20, adiantamentoServidorMs + 20); // DesvioMs: local − servidor
+        Assert.InRange(-v.DesvioMs, adiantamentoServidorMs - 3, adiantamentoServidorMs + 3); // DesvioMs: local − servidor
         Assert.True(thread.Join(2000));
+    }
+
+    [Fact]
+    public void Verificador_usa_a_amostra_de_menor_ida_e_volta()
+    {
+        // As 3 primeiras respostas demoram 80 ms e dizem que o servidor está 500 ms adiantado; só a última, rápida,
+        // tem o desvio certo (0). Com uma amostra só, o aviso dispararia por causa da rede.
+        using var servidor = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var porta = ((IPEndPoint)servidor.Client.LocalEndPoint!).Port;
+        var thread = ServidorNtpFalso(servidor, i => i < 3 ? (500, 80) : (0, 0));
+
+        using var v = new VerificadorNtp($"127.0.0.1:{porta}", new RegistroLog());
+
+        Assert.Equal(EstadoNtp.Sincronizado, v.ConsultaAgora());
+        Assert.InRange(v.DesvioMs, -3, 3);
+        Assert.True(thread.Join(2000));
+    }
+
+    [Fact]
+    public void Padroes_do_verificador_ntp()
+    {
+        Assert.Equal("a.ntp.br", VerificadorNtp.ServidorPadrao);
+        Assert.Equal(10, VerificadorNtp.LimitePadraoMs);
+    }
+
+    /// <summary>
+    /// Responde aos <see cref="VerificadorNtp.AmostrasPorConsulta"/> pedidos; para o i-ésimo, informa o relógio
+    /// adiantado de <c>adiantamentoMs</c> e espera <c>demoraMs</c> antes de responder.
+    /// </summary>
+    private static Thread ServidorNtpFalso(UdpClient servidor, Func<int, (int AdiantamentoMs, int DemoraMs)> resposta)
+    {
+        var thread = new Thread(() =>
+        {
+            for (var i = 0; i < VerificadorNtp.AmostrasPorConsulta; i++)
+            {
+                IPEndPoint? cliente = null;
+                var pedido = servidor.Receive(ref cliente);
+                var (adiantamentoMs, demoraMs) = resposta(i);
+                var recebido = DateTime.UtcNow.AddMilliseconds(adiantamentoMs);
+                if (demoraMs > 0)
+                {
+                    Thread.Sleep(demoraMs);
+                }
+
+                var pacote = new byte[48];
+                pacote[0] = 0x1C; // versão 3, modo servidor
+                EscreveTempo(pacote.AsSpan(32), recebido);
+                EscreveTempo(pacote.AsSpan(40), recebido); // t3 = t2: a demora vira atraso de rede
+                pedido.AsSpan(40, 8).CopyTo(pacote.AsSpan(24));
+                servidor.Send(pacote, pacote.Length, cliente);
+            }
+        }) { IsBackground = true };
+        thread.Start();
+        return thread;
     }
 
     [Fact]

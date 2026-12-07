@@ -48,7 +48,8 @@ dotnet test Filtros.sln
 
 ## Executar o módulo
 
-```powershell
+```powershell```
+```exemplo: dotnet run --project src\Filtros.App -- --m3 192.168.245.76:5300```
 dotnet run --project src\Filtros.App
 ```
 
@@ -58,9 +59,11 @@ Opções (depois de `--`), todas opcionais:
 |---|---|---|
 | `--porta 5400` | 5400 | Porta em que o módulo escuta os emissores |
 | `--m3 IP:5300` | `127.0.0.1:5300` | Endereço do Módulo 3 (o IP do supervisório é informado no dia; não fica fixo no código) |
-| `--ntp servidor` ou `--ntp off` | `time.windows.com` | Aviso de relógio fora de sincronia (mais de 100 ms) |
+| `--ntp servidor` ou `--ntp off` | `a.ntp.br` | Aviso de relógio fora de sincronia (mais de 10 ms, o mesmo limite do Módulo 3). Só mede; quem acerta o relógio é o Windows (veja abaixo) |
 | `--condicoes arquivo` ou `--condicoes off` | `%LOCALAPPDATA%\Modulo4\condicoes.json` | Condições gravadas a cada cadastro ou remoção; ao reabrir, voltam ativas com ids novos |
 | `--udp` | desligado | Também escuta datagramas UDP na porta de recepção (contingência do contrato) |
+| `--logs pasta` ou `--logs off` | `%LOCALAPPDATA%\Modulo4\logs` | Log em disco, um arquivo por execução (veja "Logs em disco") |
+| `--registrar-saida` | desligado | Grava também, em NDJSON, cada linha enviada ao Módulo 3 (para comparar com o que ele recebeu nos testes em conjunto) |
 
 Exemplos:
 
@@ -72,12 +75,93 @@ dotnet run --project src\Filtros.App -- --m3 192.168.0.20:5300
 dotnet run --project src\Filtros.App -- --ntp off --condicoes off --udp
 ```
 
-Antes da demonstração, ligue o serviço de horário do Windows (PowerShell como administrador):
+Antes da demonstração, sincronize o relógio com o servidor comum do grupo (PowerShell como administrador;
+a configuração fica gravada e o serviço continua sincronizando sozinho):
 
 ```powershell
 net start w32time
+w32tm /config /manualpeerlist:"a.ntp.br" /syncfromflags:manual /update
 w32tm /resync
+w32tm /query /status   # confira a "Fonte" e o horário da última sincronização
 ```
+
+O painel ❶ mostra o desvio medido contra o `a.ntp.br` a cada 60 s (OK até 10 ms).
+
+### Logs em disco
+
+Cada execução grava `modulo4_AAAA-MM-DD_HHmmss_pidN.log` em `%LOCALAPPDATA%\Modulo4\logs`, com um cabeçalho
+(versão e commit, data do build, PID, executável, argumentos), tudo o que aparece no log da janela e um resumo
+dos contadores a cada 60 s e no encerramento. Para não acumular: partes de 10 MB, limpeza dos arquivos com
+mais de 14 dias ou além de 100 MB no total, mensagens iguais seguidas em uma linha só e no máximo 50 linhas
+por segundo (o excesso é contado; erros sempre entram). A gravação tem thread própria: recepção, condições e
+envio nunca esperam o disco.
+
+```powershell
+# Teste em conjunto: guarda também tudo o que foi enviado ao Módulo 3
+dotnet run --project src\Filtros.App -- --m3 192.168.0.20:5300 --registrar-saida
+explorer $env:LOCALAPPDATA\Modulo4\logs
+```
+
+Dois logs com o mesmo horário e PIDs diferentes indicam duas instâncias do módulo rodando ao mesmo tempo.
+
+### Teste em conjunto com o Módulo 3: conferir os "reinícios" do M4
+
+No teste de 01/12, o Módulo 3 registrou 931 "reinícios" do M4 (o seq do 104/2 voltou para trás ou
+`pacotesRecebidos` diminuiu), 104/2 com intervalos de 1,5 a 2 s e 104/2 sem `porIED`. O código atual não faz
+nada disso; a suspeita é de um build antigo do M4 rodando em segundo plano junto com o atual. O roteiro abaixo
+prova, com o que o próprio M4 gravou, de onde vieram os pacotes.
+
+**1. Antes de começar: garantir uma única instância, do build atual** (PowerShell):
+
+```powershell
+# Nenhum Filtros.exe pode estar rodando (feche a janela ou encerre o processo)
+Get-Process Filtros -ErrorAction SilentlyContinue | Select-Object Id, StartTime, Path
+Get-Process Filtros -ErrorAction SilentlyContinue | Stop-Process
+
+# Ninguém escutando na 5400 nem conectado à 5300 do Módulo 3 a partir desta máquina
+Get-NetTCPConnection -LocalPort 5400 -State Listen -ErrorAction SilentlyContinue | Select-Object OwningProcess
+Get-NetTCPConnection -RemotePort 5300 -ErrorAction SilentlyContinue | Select-Object RemoteAddress, State, OwningProcess
+
+# Build novo e relógio sincronizado (o w32tm precisa de PowerShell como administrador)
+dotnet build Filtros.sln
+w32tm /resync; w32tm /query /status
+```
+
+**2. Rodar o M4 gravando a saída** (troque pelo IP do Módulo 3 informado no dia):
+
+```powershell
+dotnet run --project src\Filtros.App -- --m3 192.168.0.20:5300 --registrar-saida
+```
+
+O log da janela mostra, logo no início, onde estão os arquivos (`Log gravado em …`). Confira no cabeçalho do
+`.log`: o **PID** deve ser o do `Get-Process Filtros` e a **data do build** deve ser a da compilação de agora.
+Anote o horário de início para comparar com o Módulo 3.
+
+**3. Durante o teste:** deixe rodar pelo menos alguns minutos com os outros módulos enviando. Peça ao
+responsável pelo Módulo 3 que anote, para cada "reinício", intervalo fora de 500 ms ou 104/2 sem `porIED`:
+o **horário**, o **seq** dos pacotes envolvidos e o **IP:porta de origem** da conexão com `modulo "4"`.
+
+**4. Depois do teste: verificar o que o M4 enviou** (feche a janela do M4 antes, para gravar o resumo final):
+
+```powershell
+tests\integracao\.venv\Scripts\python tests\integracao\verifica_saida.py            # arquivo mais recente
+tests\integracao\.venv\Scripts\python tests\integracao\verifica_saida.py --seq 1234 # pacote de um seq específico
+```
+
+O script confere o seq único e crescente, `pacotesRecebidos`/`totalOcorrencias` só crescendo, `porIED` em
+todo 104/2 com a soma igual ao total, e o intervalo de 500 ms do 104/2 (pelo `ts` de geração).
+
+**5. Como interpretar:**
+
+| O script diz | O Módulo 3 viu | Conclusão |
+|---|---|---|
+| OK | "Reinícios" no mesmo horário | Os pacotes com problema não saíram desta instância: veja o IP:porta de origem que o M3 anotou e procure outra instância (outro `.log` em `%LOCALAPPDATA%\Modulo4\logs` com horário sobreposto e outro PID, ou outra máquina/simulador enviando como `modulo "4"`, como o `sender_m4.py` do kit) |
+| OK, intervalos de 500 ms pelo `ts` | 104/2 a cada 1,5–2 s | O M4 gerou no tempo certo e o atraso foi na entrega: veja no `.log` se houve "Enlace com o Módulo 3 caiu: erro de escrita (TimedOut)" (o M3 lendo devagar enche o buffer; o envio espera até 2 s e reconecta) |
+| Lacuna de vários segundos e "Enlace com o Módulo 3 caiu" no `.log` | Intervalo longo (ex.: 43 s) | Enlace fora do ar nesse período; sem enlace o 104/2 não é enviado, só contado em `relatoriosDescartados` (resumo no `.log`) |
+| Problema apontado | O mesmo problema | Defeito do M4: guarde o `.log` e o `_saida.ndjson` daquele horário para corrigir |
+
+Para comparar um pacote específico, procure o seq informado pelo Módulo 3 com `--seq` (ou
+`Select-String '"seq":1234,' <arquivo>_saida.ndjson`) e compare campo a campo com o que ele recebeu.
 
 A janela segue a Figura 2.4.3.1 do TR: ❶ estado do servidor, do enlace e do NTP; ❷ condições, uma thread
 cada; ❸ botões; ❹ editor com validação a cada tecla; ❺ contadores por IED; ❻ emissores; ❼ log;
