@@ -18,7 +18,12 @@ public sealed record InstantaneoCondicao(
     long Suprimidos,
     int IntervaloMinimoMs,
     int FilaPendentes,
-    long FilaDescartados);
+    long FilaDescartados,
+    bool Temporal = false,
+    int Disparadas = 0,
+    long Episodios = 0,
+    int Prioridade = 2,
+    DateTimeOffset? SilenciadaAte = null);
 
 /// <summary>Uma linha do painel ❻ (emissores).</summary>
 public sealed record InstantaneoEmissor(

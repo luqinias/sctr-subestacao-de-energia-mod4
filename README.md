@@ -183,7 +183,12 @@ Os esquemas completos ficam em [`tests/integracao/schemas/`](tests/integracao/sc
 | A8 | **Métricas de tempo real**: p99 da avaliação (meta ≤ 5 ms) e do envio do 104/1 (meta ≤ 20 ms), e speedup 1 thread × N threads | Mostrar com números que as metas do TR são cumpridas | [`HistogramaLatencia.cs`](src/Filtros.Core/Estatistica/HistogramaLatencia.cs), [`BancadaSpeedup.cs`](src/Filtros.Net/Desempenho/BancadaSpeedup.cs) |
 | A9 | **Aviso de relógio (NTP)**: mede o desvio contra o `a.ntp.br` (melhor de 4 amostras) e avisa acima de 10 ms | Os `ts` só são comparáveis entre módulos com relógios sincronizados (seção 7) | [`VerificadorNtp.cs`](src/Filtros.Net/Tempo/VerificadorNtp.cs) |
 | A10 | **Contingência UDP** (`--udp`) | Plano B do contrato se o TCP não cumprir o tempo | [`ReceptorUdp.cs`](src/Filtros.Net/Recepcao/ReceptorUdp.cs) |
-| A11 | **Simuladores, mock do Módulo 3 e 213 testes automatizados** | Testar sem depender dos colegas e reproduzir os testes T1–T17 (seções 11 e 12) | [`tests/`](tests/) |
+| A11 | **Simuladores, mock do Módulo 3 e 262 testes automatizados** | Testar sem depender dos colegas e reproduzir os testes T1–T17 (seções 11 e 12) | [`tests/`](tests/) |
+| A12 | **Regras temporais (motor CEP leve)**: persistência (`por 200ms`), histerese (`normaliza`), contagem e agregados em janela deslizante (`conta`, `media`, `max`, `min`), sequência e **ausência dentro do prazo** (`apos A sem B em T`) | Detectar o que um pacote sozinho não mostra: sobrecorrente sustentada, oscilação, comando de chave sem resposta. Inspirado em CEP (Esper, Flink CEP) e nos atributos de alarme da ISA-18.2 (seção 6.2) | [`AvaliadorTemporal.cs`](src/Filtros.Core/Condicoes/AvaliadorTemporal.cs), [`RegraTemporal.cs`](src/Filtros.Core/Condicoes/RegraTemporal.cs) |
+| A13 | **Interface por módulo**: abas M1 (medições e gráfico de corrente ao vivo com os limites das regras), M2 (eventos de proteção), M6 (chaves e tempo de resposta dos comandos), M3 (comandos do operador), eventos das regras e monitor de pacotes | Ver o que chega de cada módulo, organizado e identificado (seção 6.1) | [`MonitorModulos.cs`](src/Filtros.Net/Monitoramento/MonitorModulos.cs), [`JanelaPrincipal.Modulos.cs`](src/Filtros.App/JanelaPrincipal.Modulos.cs), [`GraficoCorrentes.cs`](src/Filtros.App/GraficoCorrentes.cs) |
+| A14 | **Avisos ao operador por WhatsApp (Cloud API) e Telegram**: disparos (agrupados), normalizações, regra nova/removida/em falha, enlace caído; limite por minuto; thread própria | O operador fica sabendo mesmo longe da tela (seção 6.4) | [`Notificador.cs`](src/Filtros.Net/Notificacao/Notificador.cs), [`Canais.cs`](src/Filtros.Net/Notificacao/Canais.cs) |
+| A15 | **Gestão de alarmes (ISA-18.2)**: prioridade P1/P2/P3 por regra, silenciar regra por um tempo (*shelving*) e reconhecimento dos disparos | Tratar o disparo como alarme: o mais grave em destaque, sem enxurrada de avisos (seção 6.3) | `GerenciaCondicoes.DefinePrioridade`, `Silencia`; `MonitorModulos.Reconhece` |
+| A16 | **Registrador de perturbações e replay**: guarda sempre os últimos 5 s; um disparo P1 grava 5 s antes e 5 s depois; `reproduz.py` repete a gravação no M4 | Analisar um evento depois e repetir uma situação real na demonstração, como o oscilógrafo dos relés (seção 6.5) | [`RegistradorPerturbacoes.cs`](src/Filtros.Net/Monitoramento/RegistradorPerturbacoes.cs), [`tests/integracao/reproduz.py`](tests/integracao/reproduz.py) |
 
 ---
 
@@ -253,6 +258,8 @@ Cada tarefa tem a sua thread, para que nenhuma trave as outras (requisito de tem
 | Watchdog | 1 | A cada 500 ms marca emissores ATRASADOS (2 s sem pacote) e PERDIDOS (3 s) | Regra do contrato |
 | Verificador NTP | 1 | A cada 60 s mede o desvio do relógio contra o `a.ntp.br` | Os `ts` dos pacotes precisam de relógios sincronizados |
 | Gravador de log | 1 | Grava o log em disco | Nenhuma outra thread espera o disco |
+| Notificador | 0 ou 1 | Envia os avisos por WhatsApp/Telegram (só se houver canal configurado) | Rede lenta ou fora do ar nunca atrasa a recepção nem as condições |
+| Registrador de perturbações | 0 ou 1 | Grava em disco os registros de perturbação (só com o log ligado) | Idem: os receptores só guardam referências aos pacotes |
 | Receptor UDP | 0 ou 1 | Só com `--udp` (contingência do contrato) | — |
 | Interface | 1 (a da janela) | A cada 500 ms lê uma cópia dos contadores e redesenha | Nenhuma thread de trabalho toca na tela |
 
@@ -308,6 +315,7 @@ Opção inválida ou com valor errado abre uma mensagem com a lista de opções 
 | `--logs pasta` ou `--logs off` | `%LOCALAPPDATA%\Modulo4\logs` | Pasta do log em disco (seção 8) | Raramente; `off` desliga a gravação |
 | `--registrar-saida` | desligado | Grava também, em NDJSON, cada linha enviada ao Módulo 3 | **Nos testes em conjunto**, para provar o que o M4 enviou (seção 9). Precisa do log ligado |
 | `--udp` | desligado | Também escuta datagramas UDP na 5400 (contingência do contrato) | Só se o grupo decidir trocar o TCP por UDP |
+| `--avisos off` | ligados, se houver canal configurado | Desliga os avisos por WhatsApp/Telegram. Os canais são configurados por variáveis de ambiente, nunca na linha de comando (seção 6.4) | Para testar sem mandar mensagens |
 
 ### 4.3 Comandos prontos
 
@@ -359,19 +367,135 @@ dotnet run --project src\Filtros.App -- --m3 192.168.245.76 --ntp off --condicoe
 
 ## 6. A janela
 
-A janela segue a Figura 2.4.3.1 do TR:
+O painel ❶ fica sempre no topo: estado do servidor, do enlace com o Módulo 3, conexões, pacotes/s, ocorrências,
+NTP e **Avisos** (canal e mensagens enviadas). Abaixo dele, as abas.
 
-- ❶ estado do servidor, do enlace com o Módulo 3, conexões, pacotes/s, ocorrências e NTP;
-- ❷ condições, uma thread cada;
-- ❸ botões;
-- ❹ editor com validação a cada tecla;
-- ❺ contadores por IED;
-- ❻ emissores conectados;
-- ❼ log;
-- ❽ latências p99 e filas.
+### 6.1 As abas
 
-O menu **Testes** tem a injeção de falha (T10), o atraso artificial que enche a fila de uma condição (T6) e a
-medição de speedup com 1 thread e N threads (T15).
+| Aba | O que mostra |
+|---|---|
+| **Visão geral** | A tela da Figura 2.4.3.1 do TR: ❷ regras (uma thread cada, com prioridade, episódios e silêncio), ❸ botões, ❹ editor com validação a cada tecla e lista de exemplos, ❺ contadores por IED, ❻ emissores, ❼ log, ❽ latências p99 e filas |
+| **M1 · Medições** | Última medição de cada MU (ia, ib, ic, va, freq, modo, pacotes, eventos 99/2) e o **gráfico ao vivo** das três correntes da MU selecionada nos últimos 10 s, com os limites das regras em tracejado |
+| **M2 · Proteção** | Eventos F50/F51: `101/1` abre (vermelho, ATIVO) e `101/2` encerra, com a duração |
+| **M6 · Chaves** | Estado e modo de cada chave e o último comando, com o **tempo de resposta** (`102/10` → `102/11`) medido no M4 |
+| **M3 · Comandos** | Comandos de chave do Módulo 2 e do operador (Módulo 3), com o resultado e o tempo de resposta |
+| **Eventos das regras** | Disparos e normalizações, com prioridade, origem, duração e reconhecimento |
+| **Pacotes** | Os últimos 400 pacotes recebidos, com filtro por módulo e botão de pausar |
+
+Os menus **Avisos** (mensagem de teste), **Registros** (gravar perturbação, abrir a pasta) e **Testes** (falha
+T10, atraso T6, speedup T15) completam a interface. Tudo é atualizado a cada 500 ms a partir de cópias: nenhuma
+thread de trabalho toca na tela.
+
+### 6.2 Regras temporais
+
+Além das regras simples (`IA > 300`, `ia > 15 && idMU == 3`), o editor aceita regras que olham o **tempo**, no
+estilo dos motores de eventos complexos (CEP) e dos atributos de alarme da ISA-18.2. A lista **Exemplos de
+regras…** do editor preenche cada uma.
+
+| Forma | Exemplo | Dispara quando | Normaliza quando |
+|---|---|---|---|
+| Persistência (*on-delay*) | `ia > 300 por 200ms` | a condição vale por 200 ms seguidos no mesmo emissor (um pico isolado não conta) | a condição deixa de valer |
+| Histerese (*deadband*) | `ia > 300 normaliza ia < 280` | a condição vale (uma vez por episódio) | `ia < 280`; entre 280 e 300 não repete o disparo |
+| As duas juntas | `ia > 300 por 200ms normaliza ia < 280` | sustentado por 200 ms | `ia < 280` |
+| Contagem em janela | `conta(ia > 300) >= 5 em 1s` | 5 pacotes atenderam no último 1 s | a contagem cai abaixo de 5 |
+| Agregado em janela | `media(ia) > 250 em 1s` (também `max`, `min`) | a média móvel de 1 s passa de 250 | a média volta |
+| Ausência no prazo | `apos 102/10 sem 102/11 em 100ms por idComando` | um comando de chave ficou **sem resposta** por 100 ms | — (evento pontual) |
+| Sequência | `apos 99/2 com 101/1 em 50ms por idMU` | a medição por evento foi seguida de trip da mesma MU em até 50 ms | — |
+
+Como funciona:
+
+- **Estado por emissor:** cada MU, chave ou módulo tem o seu episódio. Nas formas `apos`, o estado é por valor do
+  campo de ligação (`idComando`, `idMU`, `idEvento`).
+- **O tempo** é medido na chegada dos pacotes, com o relógio monotônico do M4, e não pelo `ts` do emissor, que
+  depende do relógio de outra máquina.
+- **Janelas deslizantes:** soma e contagem em O(1); máximo e mínimo com deques monotônicos.
+- **Ausência:** a thread da regra acorda no prazo mais próximo e detecta a falta de resposta mesmo sem nenhum
+  pacote chegando. É monitoramento de prazo, um conceito central de tempo real.
+- **Para o Módulo 3**, cada disparo continua saindo como `104/1` (a regra vai em `descricao`), **sem mudar o
+  contrato**. A normalização fica no M4 (tela, log, aviso), porque o Módulo 3 limpa as cores pelo botão dele.
+
+### 6.3 Prioridade, silêncio e reconhecimento (ISA-18.2)
+
+- **Prioridade:** cada regra tem P1 (alta, vermelho), P2 (média, laranja) ou P3 (baixa). Escolha no editor ao
+  cadastrar ou mude depois pelo botão **Prioridade ▾**. Ela vai nos avisos e na aba de eventos, e um disparo **P1**
+  aciona o registrador de perturbações.
+- **Silenciar (*shelving*):** o botão **Silenciar ▾** suspende os avisos de uma regra por 5 min, 15 min ou 1 h.
+  A regra **continua avaliando, contando e mandando o `104/1`**; só o aviso ao operador e o destaque ficam suspensos.
+- **Reconhecimento:** todo disparo novo fica em negrito e PENDENTE na aba **Eventos das regras** até o operador
+  reconhecer (botão ou duplo clique). O título da aba mostra quantos faltam.
+
+### 6.4 Avisos por WhatsApp e Telegram
+
+Os avisos são enviados por uma thread própria. Para não inundar o operador:
+
+- o primeiro disparo de cada regra sai na hora, e os seguintes, dentro de 10 s, viram um resumo ("+57 disparos
+  nos IEDs 3, 7");
+- também são avisados: normalizações, regra nova, removida ou em FALHA, enlace com o Módulo 3 caído ou
+  restabelecido, conexão de emissor perdida, início e fim do módulo;
+- o limite é de 8 mensagens por minuto, e o excedente é informado na mensagem seguinte.
+
+Tokens e telefones ficam **só em variáveis de ambiente**: nunca no repositório, nos argumentos ou no log (o log
+mostra só os 4 últimos dígitos do telefone).
+
+**WhatsApp (Cloud API oficial da Meta, número de teste gratuito):**
+
+1. Em <https://developers.facebook.com>, crie a conta de desenvolvedor e um app do tipo **Business**. Adicione o
+   produto **WhatsApp**.
+2. Em **WhatsApp › API Setup**, a Meta cria um número de teste. Anote o **Phone number ID** e gere o **token
+   temporário** (vale 24 h; gere no dia da apresentação).
+3. Em **To**, cadastre e verifique o seu celular (até 5 números). Envie o `hello_world` pelo próprio painel para
+   conferir.
+4. **Do seu celular, mande qualquer mensagem para o número de teste.** Isso abre a janela de 24 h em que a Meta
+   entrega texto livre. Sem isso, só templates aprovados são entregues.
+5. No PowerShell em que o módulo vai rodar:
+
+   ```powershell
+   $env:M4_WHATSAPP_TOKEN = "token do painel"
+   $env:M4_WHATSAPP_NUMERO_ID = "phone number id do painel"
+   $env:M4_WHATSAPP_PARA = "5534999999999"      # DDI + DDD + número; vários separados por vírgula
+   dotnet run --project src\Filtros.App -- --m3 192.168.245.76:5300
+   ```
+
+6. Na janela: **Avisos › Enviar mensagem de teste**. O painel ❶ mostra `WhatsApp ✓ N` ou `FALHA`, e o motivo
+   vai para o log (ex.: token expirado, janela de 24 h fechada).
+
+Opcionais: `M4_WHATSAPP_API` (versão da Graph API, padrão `v22.0`; use a que aparece no exemplo `curl` do painel)
+e `M4_WHATSAPP_TEMPLATE` (nome de um template aprovado com um parâmetro `{{1}}`, que recebe o texto do aviso;
+`hello_world` funciona sem janela, mas manda só o texto fixo da Meta).
+
+**Telegram (reserva, sem aprovação):**
+
+1. No Telegram, fale com `@BotFather`, use `/newbot` e anote o token.
+2. Mande uma mensagem ao seu bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates` para ver o
+   `"chat":{"id":...}`.
+3. Configure as variáveis e rode:
+
+   ```powershell
+   $env:M4_TELEGRAM_TOKEN = "token do BotFather"
+   $env:M4_TELEGRAM_CHAT = "123456789"
+   ```
+
+Com os dois configurados, cada aviso vai pelos dois canais. `--avisos off` desliga tudo.
+
+### 6.5 Registrador de perturbações e replay
+
+Como o oscilógrafo dos relés de proteção:
+
+- O M4 guarda sempre os pacotes dos **últimos 5 s**.
+- Quando uma regra **P1** dispara, ou o operador pede em **Registros › Gravar perturbação agora**, ele salva
+  **5 s antes e 5 s depois** em `%LOCALAPPDATA%\Modulo4\logs\modulo4_perturbacao_AAAA-MM-DD_HHmmss_condN.ndjson`.
+- Cada linha é o pacote como chegou, mais o campo `_t` (ms em relação ao disparo).
+- Fica no máximo uma gravação automática a cada 30 s, e a limpeza dos logs (14 dias / 100 MB) também vale para elas.
+
+Para repetir uma gravação no M4, por exemplo na demonstração ou para analisar um disparo com calma:
+
+```powershell
+tests\integracao\.venv\Scripts\python tests\integracao\reproduz.py                      # a mais recente
+tests\integracao\.venv\Scripts\python tests\integracao\reproduz.py arquivo.ndjson --velocidade 0.5 --repetir 3
+```
+
+O script abre uma conexão por emissor, respeita os intervalos originais e manda o heartbeat de cada emissor. Ele
+renumera o `seq` para o M4 não tratar a repetição como duplicata.
 
 ## 7. Relógio (NTP)
 
@@ -584,17 +708,20 @@ na porta 5300.
 
 ```text
 src/
-  Filtros.Core/   pacotes, catálogo de campos, linguagem de condições, contadores (sem rede)
-  Filtros.Net/    servidor TCP, receptores, threads de condição, emissor ao Módulo 3, watchdog, NTP, log em disco
-  Filtros.App/    interface Windows Forms e leitura da linha de comando (o executável Filtros.exe)
+  Filtros.Core/   pacotes, catálogo de campos, linguagem de regras (simples e temporais), avaliador temporal,
+                  contadores (sem rede)
+  Filtros.Net/    servidor TCP, receptores, threads de condição, emissor ao Módulo 3, watchdog, NTP, log em disco,
+                  Monitoramento/ (visão por módulo, registrador de perturbações), Notificacao/ (WhatsApp, Telegram)
+  Filtros.App/    interface Windows Forms (abas, gráfico) e leitura da linha de comando (o executável Filtros.exe)
 tests/
-  Filtros.Tests/  testes unitários e de integração (xUnit)
-  integracao/     simuladores dos emissores e do Módulo 3, e o verifica_saida.py (Python)
+  Filtros.Tests/  testes unitários e de integração (xUnit, 262 testes)
+  integracao/     simuladores dos emissores e do Módulo 3, verifica_saida.py e reproduz.py (Python)
 docs/
   TR-04_Modulo4.pdf   reporte técnico (versão final)
 ```
 
 ## Estado
 
-Código completo das fases 1 a 8 (Entrega 2), com log em disco e aviso de NTP a 10 ms. Falta a validação do
-roteiro por um colega (req. 3.5 do TR).
+Código completo das fases 1 a 8 (Entrega 2) e dos adicionais A1–A16: log em disco, aviso de NTP a 10 ms, regras
+temporais, interface por módulo, avisos por WhatsApp/Telegram, gestão de alarmes e registrador de perturbações.
+Falta a validação do roteiro por um colega (req. 3.5 do TR).

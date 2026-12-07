@@ -5,6 +5,8 @@ using Filtros.Core.Estatistica;
 using Filtros.Core.Registro;
 using Filtros.Core.Saida;
 using Filtros.Net.Condicoes;
+using Filtros.Net.Monitoramento;
+using Filtros.Net.Notificacao;
 using Filtros.Net.Persistencia;
 using Filtros.Net.Recepcao;
 using Filtros.Net.Saida;
@@ -30,6 +32,9 @@ public sealed record ConfiguracaoModulo4
 
     /// <summary>Log em disco (melhoria fora do enunciado); null desliga.</summary>
     public ConfiguracaoGravadorLog? Logs { get; init; }
+
+    /// <summary>Avisos ao operador por WhatsApp/Telegram (adicional A14); null desliga.</summary>
+    public ConfiguracaoNotificacao? Notificacao { get; init; }
 }
 
 /// <summary>
@@ -40,6 +45,7 @@ public sealed class Modulo4 : IDisposable
 {
     private readonly ConteudoArquivoCondicoes? _gravado;
     private bool _persistindo;
+    private bool _encerrado;
 
     public Modulo4(ConfiguracaoModulo4? config = null, GeradorIdCondicao? ids = null)
     {
@@ -49,6 +55,11 @@ public sealed class Modulo4 : IDisposable
         if (config.Logs is { } logs)
         {
             Gravador = new GravadorLog(logs, Log, Resumo);
+        }
+
+        if (config.Notificacao is { } notificacao)
+        {
+            Notificador = new Notificador(notificacao, Log);
         }
 
         if (config.ArquivoCondicoes is { } caminho)
@@ -64,8 +75,14 @@ public sealed class Modulo4 : IDisposable
         LatenciaAvaliacao = new HistogramaLatencia();
         LatenciaEnvio = new HistogramaLatencia();
 
-        Gerencia = new GerenciaCondicoes(new AmbienteCondicoes(Contadores, Log, FilaSaida, LatenciaAvaliacao), ids);
-        var processador = new ProcessadorRecepcao(Contadores, Emissores, Log, Gerencia);
+        Gerencia = new GerenciaCondicoes(new AmbienteCondicoes(Contadores, Log, FilaSaida, LatenciaAvaliacao, AoEventoRegra), ids);
+        if (config.Logs is { } pastaLogs)
+        {
+            Registrador = new RegistradorPerturbacoes(new ConfiguracaoRegistrador { Pasta = pastaLogs.Pasta }, Log);
+        }
+
+        Monitor = new MonitorModulos(Gerencia) { Registrador = Registrador };
+        var processador = new ProcessadorRecepcao(Contadores, Emissores, Log, Monitor);
         Servidor = new ServidorRecepcao(config.Recepcao, processador, Emissores, Log);
         EmissorM3 = new EmissorModulo3(config.EmissorM3, FilaSaida, Contadores, Log, LatenciaEnvio, DadosRelatorio);
         if (Gravador is { } g && config.Logs!.RegistrarSaida)
@@ -86,6 +103,12 @@ public sealed class Modulo4 : IDisposable
     /// <summary>Log em disco, ou null se desligado.</summary>
     public GravadorLog? Gravador { get; }
 
+    /// <summary>Registrador de perturbações (na pasta dos logs), ou null se o log em disco está desligado.</summary>
+    public RegistradorPerturbacoes? Registrador { get; }
+
+    /// <summary>Avisos ao operador fora da tela, ou null se desligados.</summary>
+    public Notificador? Notificador { get; }
+
     /// <summary>Contingência UDP, ou null se desligada.</summary>
     public ReceptorUdp? Udp { get; }
 
@@ -105,6 +128,9 @@ public sealed class Modulo4 : IDisposable
 
     public GerenciaCondicoes Gerencia { get; }
 
+    /// <summary>Visão por módulo do que chega (abas da interface; adicional A13).</summary>
+    public MonitorModulos Monitor { get; }
+
     public ServidorRecepcao Servidor { get; }
 
     public EmissorModulo3 EmissorM3 { get; }
@@ -115,6 +141,8 @@ public sealed class Modulo4 : IDisposable
     public void Inicia()
     {
         Gravador?.Inicia(); // primeiro: o cabeçalho do arquivo vem antes de tudo
+        Notificador?.Inicia();
+        Registrador?.Inicia();
         Servidor.Inicia();
         EmissorM3.Inicia();
         Ntp.Inicia();
@@ -141,10 +169,16 @@ public sealed class Modulo4 : IDisposable
         ok &= Gerencia.EncerraTodas(Resta());
         ok &= EmissorM3.Para(Resta());
         Ntp.Para();
-        if (Gravador is not null)
+        if (!_encerrado)
         {
+            _encerrado = true;
+            Registrador?.Para();
             Log.Info("Módulo 4 encerrado");
-            ok &= Gravador.Para(Resta() > TimeSpan.FromSeconds(1) ? Resta() : TimeSpan.FromSeconds(1));
+            Notificador?.Para(TimeSpan.FromSeconds(2)); // deixa sair o aviso de encerramento
+            if (Gravador is not null)
+            {
+                ok &= Gravador.Para(Resta() > TimeSpan.FromSeconds(1) ? Resta() : TimeSpan.FromSeconds(1));
+            }
         }
 
         return ok;
@@ -160,7 +194,7 @@ public sealed class Modulo4 : IDisposable
         var recarregadas = 0;
         foreach (var c in _gravado?.Condicoes ?? [])
         {
-            var r = Gerencia.Cadastra(c.Texto, c.TiposDeclarados, c.IntervaloMinimoMs);
+            var r = Gerencia.Cadastra(c.Texto, c.TiposDeclarados, c.IntervaloMinimoMs, c.Prioridade is >= 1 and <= 3 ? c.Prioridade : 2);
             if (r.Sucesso)
             {
                 recarregadas++;
@@ -181,6 +215,14 @@ public sealed class Modulo4 : IDisposable
         GravaCondicoes();
     }
 
+    /// <summary>Disparo ou normalização de uma regra (thread da condição): só repassa a quem enfileira.</summary>
+    private void AoEventoRegra(EventoRegra e)
+    {
+        Monitor?.RegistraEvento(e);
+        Registrador?.AoEvento(e);
+        Notificador?.Enfileira(e);
+    }
+
     private void GravaCondicoes() => Arquivo?.Grava(Gerencia, Gerencia.UltimoId);
 
     /// <summary>Cópia do estado para a interface (TR Evento 6, passo 1).</summary>
@@ -192,7 +234,7 @@ public sealed class Modulo4 : IDisposable
         var condicoes = Gerencia.Condicoes.Select(c => new InstantaneoCondicao(
             c.Id, c.Descricao, c.Expressao.TiposAplicaveis, c.Estado, c.IdThread, c.Avaliados,
             contadores.OcorrenciasPorCondicao.GetValueOrDefault(c.Id), contadores.SuprimidosPorCondicao.GetValueOrDefault(c.Id),
-            c.IntervaloMinimoMs, c.Fila.Quantidade, c.Fila.Descartados)).ToArray();
+            c.IntervaloMinimoMs, c.Fila.Quantidade, c.Fila.Descartados, c.Temporal, c.Disparadas, c.Episodios, c.Prioridade, c.SilenciadaAte)).ToArray();
         var emissores = Emissores.Todos
             .Select(e => new InstantaneoEmissor(e.Chave, e.Modulo, e.IdOrigem, e.Estado, (agora - e.UltimoVistoTicks) / freq, e.PacotesPerdidos, e.IdConexao))
             .OrderBy(e => e.Modulo, StringComparer.Ordinal).ThenBy(e => e.IdOrigem)
@@ -266,6 +308,8 @@ public sealed class Modulo4 : IDisposable
         Gerencia.Dispose();
         Ntp.Dispose();
         Udp?.Dispose();
+        Notificador?.Dispose();
+        Registrador?.Dispose();
         Gravador?.Dispose();
         FilaSaida.Dispose();
     }

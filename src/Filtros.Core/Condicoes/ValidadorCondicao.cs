@@ -5,14 +5,19 @@ namespace Filtros.Core.Condicoes;
 /// <summary>Expressão já validada: imutável, com a forma canônica e os tipos de pacote aplicáveis.</summary>
 public sealed class ExpressaoValidada
 {
-    internal ExpressaoValidada(IReadOnlyList<Termo> termos, IReadOnlyList<string> declarados, IReadOnlyList<string> inferidos, IReadOnlyList<string> aplicaveis)
+    internal ExpressaoValidada(IReadOnlyList<Termo> termos, IReadOnlyList<string> declarados, IReadOnlyList<string> inferidos, IReadOnlyList<string> aplicaveis, RegraTemporal? temporal = null)
     {
         Termos = termos;
         TiposDeclarados = declarados;
         TiposInferidos = inferidos;
         TiposAplicaveis = aplicaveis;
-        TextoCanonico = string.Join(" && ", termos);
+        Temporal = temporal;
+        var baseCanonica = string.Join(" && ", termos);
+        TextoCanonico = temporal?.Canonica(baseCanonica) ?? baseCanonica;
     }
+
+    /// <summary>Parte temporal da regra (adicional A12), ou null numa regra simples.</summary>
+    public RegraTemporal? Temporal { get; }
 
     public IReadOnlyList<Termo> Termos { get; }
 
@@ -33,10 +38,13 @@ public sealed class ExpressaoValidada
     /// campo opcional ausente → falso; valor com tipo inesperado → falso e <paramref name="anomalia"/>;
     /// == e != entre números com tolerância de 1e-6; texto por comparação exata.
     /// </summary>
-    public bool Avalia(Pacote pacote, out bool anomalia)
+    public bool Avalia(Pacote pacote, out bool anomalia) => AvaliaTermos(Termos, pacote, out anomalia);
+
+    /// <summary>Avalia uma lista de termos (a condição-base ou a de normalização); lista vazia é verdadeira.</summary>
+    public static bool AvaliaTermos(IReadOnlyList<Termo> termos, Pacote pacote, out bool anomalia)
     {
         anomalia = false;
-        foreach (var termo in Termos)
+        foreach (var termo in termos)
         {
             if (!pacote.TryObtem(termo.Campo, out var valor))
             {
@@ -57,6 +65,22 @@ public sealed class ExpressaoValidada
         }
 
         return true;
+    }
+
+    /// <summary>Comparação numérica com a tolerância do contrato (usada também pela contagem e pelos agregados).</summary>
+    public static bool ComparaNumeros(double a, Operador op, double b)
+    {
+        var igual = Math.Abs(a - b) <= Contrato.ToleranciaIgualdade;
+        return op switch
+        {
+            Operador.Maior => a > b && !igual,
+            Operador.Menor => a < b && !igual,
+            Operador.MaiorOuIgual => a >= b || igual,
+            Operador.MenorOuIgual => a <= b || igual,
+            Operador.Igual => igual,
+            Operador.Diferente => !igual,
+            _ => false,
+        };
     }
 
     private static bool Compara(Valor valor, Operador op, Valor literal)
@@ -104,23 +128,166 @@ public static class ValidadorCondicao
 {
     public static ResultadoValidacao Valida(string texto, IReadOnlyCollection<string>? tiposDeclarados = null)
     {
-        var (termosDigitados, erroSintaxe) = AnalisadorCondicao.Analisa(texto);
+        var (regra, erroSintaxe) = AnalisadorCondicao.AnalisaRegra(texto);
         if (erroSintaxe is not null)
         {
             return new(null, [erroSintaxe]);
         }
 
+        var declarados = (tiposDeclarados ?? []).Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToArray();
+        var resultado = regra!.Forma switch
+        {
+            FormaTemporal.Agregado => ValidaAgregado(regra, declarados),
+            FormaTemporal.Ausencia or FormaTemporal.Sequencia => ValidaApos(regra, declarados),
+            _ => ValidaComBase(regra, declarados),
+        };
+
+        // A forma canônica acrescenta espaços; ela é a descricao do 104/1, limitada a 200 caracteres (TR 3.4.3.2).
+        if (resultado.Expressao is { } e && e.TextoCanonico.Length > Contrato.MaximoCaracteresCondicao)
+        {
+            return new(null, [new ErroCondicao(CodigoErro.Sintaxe, -1,
+                $"a forma canônica ({e.TextoCanonico.Length} caracteres, com os espaços em torno dos operadores) passa do limite de {Contrato.MaximoCaracteresCondicao}")]);
+        }
+
+        return resultado;
+    }
+
+    /// <summary>Regra simples, persistência/histerese e contagem: todas têm uma condição-base com termos.</summary>
+    private static ResultadoValidacao ValidaComBase(RegraAnalisada regra, string[] declarados)
+    {
+        var (termos, inferidos, erros) = ValidaCondicao(regra.Base);
+        if (erros.Count > 0)
+        {
+            return new(null, erros);
+        }
+
+        var (aplicaveis, erroDeclarados) = Aplicaveis(inferidos, declarados);
+        if (erroDeclarados is not null)
+        {
+            return new(null, [erroDeclarados]);
+        }
+
+        Termo[]? normaliza = null;
+        if (regra.Normaliza is not null)
+        {
+            var (termosN, inferidosN, errosN) = ValidaCondicao(regra.Normaliza);
+            if (errosN.Count > 0)
+            {
+                return new(null, errosN);
+            }
+
+            if (!inferidosN.Any(aplicaveis.Contains))
+            {
+                return new(null, [new ErroCondicao(CodigoErro.CondicaoInatingivel, regra.Normaliza[0].Posicao,
+                    $"a normalização só vale em {string.Join(", ", inferidosN)}, e a regra recebe {string.Join(", ", aplicaveis)}: ela nunca normalizaria")]);
+            }
+
+            normaliza = termosN;
+        }
+
+        var temporal = regra.Forma is { } forma
+            ? new RegraTemporal(forma, regra.JanelaMs, normaliza, regra.OperadorLimite, regra.Limite)
+            : null;
+        return new(new ExpressaoValidada(termos, declarados, inferidos, aplicaveis, temporal), []);
+    }
+
+    /// <summary><c>media|max|min(campo) op X em T</c>: o campo precisa ser numérico e filtrável.</summary>
+    private static ResultadoValidacao ValidaAgregado(RegraAnalisada regra, string[] declarados)
+    {
+        var campo = CatalogoCampos.NomeCanonico(regra.CampoAgregado!) ?? regra.CampoAgregado!;
+        var tipos = CatalogoCampos.TiposComCampoFiltravel(campo);
+        if (tipos.Count == 0)
+        {
+            return new(null, [new ErroCondicao(CodigoErro.CampoDesconhecido, regra.PosicaoCampo, ExplicaCampoDesconhecido(campo))]);
+        }
+
+        if (CatalogoCampos.Campo(tipos[0], campo)!.Tipo != TipoValor.Numero)
+        {
+            return new(null, [new ErroCondicao(CodigoErro.TipoIncompativel, regra.PosicaoCampo,
+                $"{RegraTemporal.NomeFuncao(regra.Funcao)}(...) precisa de um campo numérico; {campo} é texto")]);
+        }
+
+        var (aplicaveis, erroDeclarados) = Aplicaveis(tipos, declarados);
+        if (erroDeclarados is not null)
+        {
+            return new(null, [erroDeclarados]);
+        }
+
+        var temporal = new RegraTemporal(FormaTemporal.Agregado, regra.JanelaMs, null, regra.OperadorLimite, regra.Limite,
+            regra.Funcao, campo);
+        return new(new ExpressaoValidada([], declarados, tipos, aplicaveis, temporal), []);
+    }
+
+    /// <summary><c>apos A [onde cond] sem|com B em T por campo</c>: o campo liga o pacote A ao B.</summary>
+    private static ResultadoValidacao ValidaApos(RegraAnalisada regra, string[] declarados)
+    {
+        var tipoA = regra.TipoA!;
+        var tipoB = regra.TipoB!;
+        foreach (var (tipo, pos) in new[] { (tipoA, regra.PosicaoTipoA), (tipoB, regra.PosicaoTipoB) })
+        {
+            if (!CatalogoCampos.TiposFiltraveis.Contains(tipo))
+            {
+                return new(null, [new ErroCondicao(CodigoErro.Sintaxe, pos,
+                    $"o Módulo 4 não recebe pacotes {tipo}; tipos aceitos: {string.Join(", ", CatalogoCampos.TiposFiltraveis)}")]);
+            }
+        }
+
+        if (tipoA == tipoB)
+        {
+            return new(null, [new ErroCondicao(CodigoErro.Sintaxe, regra.PosicaoTipoB, "use dois tipos de pacote diferentes")]);
+        }
+
+        Termo[] onde = [];
+        if (regra.Base.Count > 0)
+        {
+            var (termos, inferidos, erros) = ValidaCondicao(regra.Base);
+            if (erros.Count > 0)
+            {
+                return new(null, erros);
+            }
+
+            if (!inferidos.Contains(tipoA))
+            {
+                return new(null, [new ErroCondicao(CodigoErro.CondicaoInatingivel, regra.Base[0].Posicao,
+                    $"o filtro onde só vale em {string.Join(", ", inferidos)}, não em {tipoA}")]);
+            }
+
+            onde = termos;
+        }
+
+        var campo = CatalogoCampos.NomeCanonico(regra.CampoCorrelacao!) ?? regra.CampoCorrelacao!;
+        if (CatalogoCampos.Campo(tipoA, campo) is null || CatalogoCampos.Campo(tipoB, campo) is null)
+        {
+            return new(null, [new ErroCondicao(CodigoErro.CampoDesconhecido, regra.PosicaoCampo,
+                $"o campo {campo} precisa existir em {tipoA} e em {tipoB} para ligar os dois pacotes")]);
+        }
+
+        string[] tipos = [tipoA, tipoB];
+        var fora = declarados.Where(t => !tipos.Contains(t)).ToArray();
+        if (fora.Length > 0)
+        {
+            return new(null, [new ErroCondicao(CodigoErro.TiposContraditorios, -1,
+                $"tipo(s) declarado(s) {string.Join(", ", fora)} fora dos tipos da regra ({tipoA}, {tipoB})")]);
+        }
+
+        var temporal = new RegraTemporal(regra.Forma!.Value, regra.JanelaMs, TipoA: tipoA, TipoB: tipoB, CampoCorrelacao: campo);
+        return new(new ExpressaoValidada(onde, declarados, tipos, tipos, temporal), []);
+    }
+
+    /// <summary>
+    /// Passos 1.b e 1.c do Evento 3 sobre uma lista de termos: nomes canônicos, um erro por termo (para mostrar todos de
+    /// uma vez) e a interseção dos tipos que contêm cada campo.
+    /// </summary>
+    private static (Termo[] Termos, string[] Inferidos, List<ErroCondicao> Erros) ValidaCondicao(IReadOnlyList<Termo> digitados)
+    {
         // Nomes de campo sem diferenciar maiúsculas (enunciado: "IA > 300"): "IA" vira "ia" na forma canônica.
-        var termos = termosDigitados
+        var termos = digitados
             .Select(t => CatalogoCampos.NomeCanonico(t.Campo) is { } nome ? t with { Campo = nome } : t)
             .ToArray();
-
-        // Passo 1.b: um erro por termo, para mostrar todos de uma vez.
         var erros = new List<ErroCondicao>();
         foreach (var termo in termos)
         {
-            var erro = ValidaTermo(termo);
-            if (erro is not null)
+            if (ValidaTermo(termo) is { } erro)
             {
                 erros.Add(erro);
             }
@@ -128,10 +295,9 @@ public static class ValidadorCondicao
 
         if (erros.Count > 0)
         {
-            return new(null, erros);
+            return (termos, [], erros);
         }
 
-        // Passo 1.c: inferência por interseção, na ordem do catálogo.
         IEnumerable<string> inferidos = CatalogoCampos.TiposFiltraveis;
         foreach (var termo in termos)
         {
@@ -139,34 +305,26 @@ public static class ValidadorCondicao
             inferidos = inferidos.Where(tiposDoTermo.Contains).ToArray();
         }
 
-        var listaInferidos = inferidos.ToArray();
-        if (listaInferidos.Length == 0)
+        var lista = inferidos.ToArray();
+        if (lista.Length == 0)
         {
-            return new(null, [new ErroCondicao(CodigoErro.CondicaoInatingivel, -1, ExplicaInatingivel(termos))]);
+            erros.Add(new ErroCondicao(CodigoErro.CondicaoInatingivel, -1, ExplicaInatingivel(termos)));
         }
 
-        // Passo 1.d: tipos declarados.
-        var declarados = (tiposDeclarados ?? []).Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToArray();
-        var fora = declarados.Where(t => !listaInferidos.Contains(t)).ToArray();
+        return (termos, lista, erros);
+    }
+
+    /// <summary>Passo 1.d: tipos declarados precisam estar nos inferidos; sem declarados, valem os inferidos.</summary>
+    private static (string[] Aplicaveis, ErroCondicao? Erro) Aplicaveis(IReadOnlyList<string> inferidos, string[] declarados)
+    {
+        var fora = declarados.Where(t => !inferidos.Contains(t)).ToArray();
         if (fora.Length > 0)
         {
-            return new(null, [new ErroCondicao(CodigoErro.TiposContraditorios, -1,
-                $"tipo(s) declarado(s) {string.Join(", ", fora)} fora dos tipos em que a condição pode ser verdadeira ({string.Join(", ", listaInferidos)})")]);
+            return ([], new ErroCondicao(CodigoErro.TiposContraditorios, -1,
+                $"tipo(s) declarado(s) {string.Join(", ", fora)} fora dos tipos em que a condição pode ser verdadeira ({string.Join(", ", inferidos)})"));
         }
 
-        var aplicaveis = declarados.Length > 0
-            ? listaInferidos.Where(declarados.Contains).ToArray() // mantém a ordem do catálogo
-            : listaInferidos;
-        var expressao = new ExpressaoValidada(termos, declarados, listaInferidos, aplicaveis);
-
-        // A forma canônica acrescenta espaços; ela é a descricao do 104/1, limitada a 200 caracteres (TR 3.4.3.2).
-        if (expressao.TextoCanonico.Length > Contrato.MaximoCaracteresCondicao)
-        {
-            return new(null, [new ErroCondicao(CodigoErro.Sintaxe, -1,
-                $"a forma canônica ({expressao.TextoCanonico.Length} caracteres, com os espaços em torno dos operadores) passa do limite de {Contrato.MaximoCaracteresCondicao}")]);
-        }
-
-        return new(expressao, []);
+        return (declarados.Length > 0 ? inferidos.Where(declarados.Contains).ToArray() : inferidos.ToArray(), null);
     }
 
     private static ErroCondicao? ValidaTermo(Termo termo)

@@ -29,12 +29,13 @@ internal sealed partial class JanelaPrincipal : Form
     private readonly Label _pacotesPorSegundo = Valor();
     private readonly Label _ocorrencias = Valor();
     private readonly Label _ntp = Valor();
+    private readonly Label _avisos = Valor();
     private readonly Label _rotuloServidor = Rotulo("Servidor :5400:");
     private readonly Label _rotuloEnlace = Rotulo("Enlace M3:");
 
     // ❷ ❸
     private readonly DataGridView _gradeCondicoes = Estilo.Grade(
-        ("Id", 6), ("Condição", 40), ("Tipos", 18), ("Estado", 11), ("Thread", 8), ("Ocorr.", 10), ("Suprim.", 10), ("Interv.", 9));
+        ("Id", 5), ("Condição", 40), ("Tipos", 15), ("Estado", 10), ("Thread", 7), ("Ocorr.", 9), ("Suprim.", 8), ("Interv.", 8), ("Episódios", 13), ("Prior.", 5), ("Avisos", 11));
 
     private readonly Button _botaoPausar = Botao("Pausar / Retomar");
 
@@ -52,6 +53,7 @@ internal sealed partial class JanelaPrincipal : Form
     };
 
     private readonly Button _botaoConfirmar = Botao("Confirmar (ATIVA)");
+    private readonly ComboBox _prioridade = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110, Items = { "P1 — alta", "P2 — média", "P3 — baixa" }, SelectedIndex = 1 };
 
     // ❺ ❻ ❼ ❽
     private readonly DataGridView _gradeIED = Estilo.Grade(("IED", 22), ("Recebidos", 16), ("Ocorr.", 12));
@@ -83,15 +85,20 @@ internal sealed partial class JanelaPrincipal : Form
         MinimumSize = new Size(1100, 700);
         StartPosition = FormStartPosition.CenterScreen;
 
-        var principal = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(6) };
+        // Visão geral (Figura 2.4.3.1 do TR) na primeira aba; as demais organizam o que chega de cada módulo.
+        var geral = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+        geral.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+        geral.RowStyles.Add(new RowStyle(SizeType.Percent, 32));
+        geral.RowStyles.Add(new RowStyle(SizeType.Percent, 24));
+        geral.Controls.Add(DuasColunas(MontaCondicoes(), MontaEditor(), 62), 0, 0);
+        geral.Controls.Add(DuasColunas(MontaContadores(), MontaEmissores(), 52), 0, 1);
+        geral.Controls.Add(Estilo.Quadro("❼ Log", _log), 0, 2);
+
+        var principal = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6) };
         principal.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        principal.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
-        principal.RowStyles.Add(new RowStyle(SizeType.Percent, 32));
-        principal.RowStyles.Add(new RowStyle(SizeType.Percent, 24));
+        principal.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         principal.Controls.Add(MontaEstado(), 0, 0);
-        principal.Controls.Add(DuasColunas(MontaCondicoes(), MontaEditor(), 62), 0, 1);
-        principal.Controls.Add(DuasColunas(MontaContadores(), MontaEmissores(), 52), 0, 2);
-        principal.Controls.Add(Estilo.Quadro("❼ Log", _log), 0, 3);
+        principal.Controls.Add(MontaAbas(geral), 0, 1);
 
         var status = new StatusStrip();
         status.Items.AddRange([_latencia, new ToolStripSeparator(), _filaSaida, new ToolStripSeparator(), _descartes, _relogio]);
@@ -113,6 +120,22 @@ internal sealed partial class JanelaPrincipal : Form
     }
 
     // ------------------------------------------------------------------ montagem
+
+    private static readonly object[] Exemplos =
+    [
+        "Exemplos de regras…",
+        "IA > 300   — simples (enunciado do professor)",
+        "ia > 15 && idMU == 3   — simples, só a MU 3",
+        "ia > 300 por 200ms   — persistência: vale por 200 ms seguidos",
+        "ia > 300 normaliza ia < 280   — histerese: 1 disparo por episódio",
+        "conta(ia > 300) >= 5 em 1s   — contagem em janela deslizante",
+        "media(ia) > 250 em 1s   — média móvel de 1 s",
+        "max(ic) >= 400 em 2s   — pico em janela de 2 s",
+        "apos 102/10 sem 102/11 em 100ms por idComando   — comando de chave sem resposta",
+        "apos 99/2 com 101/1 em 50ms por idMU   — evento de medição seguido de trip",
+        "funcao == \"50\"   — proteção F50 atuou",
+        "modo == \"MANUTENCAO\"   — chave em manutenção",
+    ];
 
     private MenuStrip MontaMenu()
     {
@@ -138,17 +161,59 @@ internal sealed partial class JanelaPrincipal : Form
             _modulo.Log.Info("Medições de latência zeradas");
         });
 
+        var avisos = new ToolStripMenuItem("Avisos");
+        avisos.DropDownItems.Add("Enviar mensagem de teste", null, (_, _) =>
+        {
+            if (_modulo.Notificador is { } n)
+            {
+                n.EnfileiraTexto($"🔔 Mensagem de teste do Módulo 4 ({DateTime.Now:HH:mm:ss}). Os avisos de regras e do sistema chegam por aqui.");
+                _modulo.Log.Info($"Mensagem de teste enfileirada para {n.Canais}");
+            }
+            else
+            {
+                MessageBox.Show(this, "Nenhum canal configurado. Defina as variáveis M4_WHATSAPP_* ou M4_TELEGRAM_* (veja o README) e reabra o módulo.",
+                    "Avisos", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        });
+
+        var registros = new ToolStripMenuItem("Registros");
+        registros.DropDownItems.Add("Gravar perturbação agora (5 s antes e 5 s depois)", null, (_, _) =>
+        {
+            if (_modulo.Registrador is not { } r)
+            {
+                MessageBox.Show(this, "O registrador usa a pasta dos logs; ele está desligado com --logs off.", "Registros",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else if (!r.GravaAgora())
+            {
+                _modulo.Log.Info("Já há uma gravação de perturbação em andamento");
+            }
+        });
+        registros.DropDownItems.Add("Abrir a pasta dos logs e registros", null, (_, _) =>
+        {
+            var pasta = _modulo.Registrador?.Pasta ?? Filtros.Net.Persistencia.ConfiguracaoGravadorLog.PastaPadrao;
+            Directory.CreateDirectory(pasta);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", pasta) { UseShellExecute = true });
+        });
+
         var ajuda = new ToolStripMenuItem("Ajuda");
         ajuda.DropDownItems.Add("Sobre", null, (_, _) => MessageBox.Show(this,
             "Módulo 4 – Filtragem de parâmetros e eventos em tempo real\n" +
             "Sistemas em Tempo Real – FEELT/UFU\n" +
             "Autor: José Lucas Lira Bizil · Orientação: Prof. Alan Petrônio Pinheiro\n\n" +
-            "Linguagem: termo (&& termo)*, com >, <, >=, <=, == (ou =), !=\n" +
-            "Exemplos: ia > 15 && idMU == 3 · IA > 300 · estado == \"ABERTA\"",
+            "Regra simples: termo (&& termo)*, com >, <, >=, <=, == (ou =), !=\n" +
+            "   ia > 15 && idMU == 3 · IA > 300 · estado == \"ABERTA\"\n\n" +
+            "Regras temporais:\n" +
+            "   ia > 300 por 200ms                 persistência (on-delay)\n" +
+            "   ia > 300 normaliza ia < 280        histerese (dispara uma vez por episódio)\n" +
+            "   conta(ia > 300) >= 5 em 1s         contagem em janela deslizante\n" +
+            "   media(ia) > 250 em 1s              agregado (media, max, min)\n" +
+            "   apos 102/10 sem 102/11 em 100ms por idComando    ausência de resposta\n" +
+            "   apos 99/2 com 101/1 em 50ms por idMU             sequência",
             "Sobre", MessageBoxButtons.OK, MessageBoxIcon.Information));
 
         var menu = new MenuStrip();
-        menu.Items.AddRange([arquivo, condicoes, testes, ajuda]);
+        menu.Items.AddRange([arquivo, condicoes, avisos, registros, testes, ajuda]);
         return menu;
     }
 
@@ -165,7 +230,7 @@ internal sealed partial class JanelaPrincipal : Form
         linha.Controls.AddRange(
         [
             Rotulo("❶"), _rotuloServidor, _servidor, _rotuloEnlace, _enlace, Rotulo("Conexões:"), _conexoes,
-            Rotulo("Pacotes/s:"), _pacotesPorSegundo, Rotulo("Ocorrências:"), _ocorrencias, Rotulo("NTP:"), _ntp,
+            Rotulo("Pacotes/s:"), _pacotesPorSegundo, Rotulo("Ocorrências:"), _ocorrencias, Rotulo("NTP:"), _ntp, Rotulo("Avisos:"), _avisos,
         ]);
         return linha;
     }
@@ -180,8 +245,38 @@ internal sealed partial class JanelaPrincipal : Form
         var zerar = Botao("Zerar contadores");
         zerar.Click += (_, _) => ZeraContadoresDaSelecionada();
 
+        // Gestão de alarmes (ISA-18.2): prioridade e silêncio (shelving) da regra selecionada.
+        var prioridade = Botao("Prioridade ▾");
+        var menuPrioridade = new ContextMenuStrip();
+        foreach (var (p, nome) in new[] { (1, "P1 — alta"), (2, "P2 — média"), (3, "P3 — baixa") })
+        {
+            menuPrioridade.Items.Add(nome, null, (_, _) =>
+            {
+                if (IdSelecionado is { } id)
+                {
+                    _modulo.Gerencia.DefinePrioridade(id, p);
+                }
+            });
+        }
+
+        prioridade.Click += (_, _) => menuPrioridade.Show(prioridade, new Point(0, prioridade.Height));
+        var silenciar = Botao("Silenciar ▾");
+        var menuSilencio = new ContextMenuStrip();
+        foreach (var (minutos, nome) in new[] { (5, "Silenciar por 5 min"), (15, "Silenciar por 15 min"), (60, "Silenciar por 1 h"), (0, "Retirar o silêncio") })
+        {
+            menuSilencio.Items.Add(nome, null, (_, _) =>
+            {
+                if (IdSelecionado is { } id)
+                {
+                    _modulo.Gerencia.Silencia(id, TimeSpan.FromMinutes(minutos));
+                }
+            });
+        }
+
+        silenciar.Click += (_, _) => menuSilencio.Show(silenciar, new Point(0, silenciar.Height));
+
         var botoes = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 4, 0, 0) };
-        botoes.Controls.AddRange([adicionar, _botaoPausar, remover, zerar, Rotulo("❸")]);
+        botoes.Controls.AddRange([adicionar, _botaoPausar, remover, zerar, prioridade, silenciar, Rotulo("❸")]);
 
         var painel = new Panel { Dock = DockStyle.Fill };
         painel.Controls.Add(_gradeCondicoes);
@@ -212,13 +307,26 @@ internal sealed partial class JanelaPrincipal : Form
         }
 
         var intervalo = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        intervalo.Controls.AddRange([Rotulo("Intervalo mínimo do 104/1 (ms):"), _intervalo]);
+        intervalo.Controls.AddRange([Rotulo("Intervalo mínimo do 104/1 (ms):"), _intervalo, Rotulo("Prioridade:"), _prioridade]);
+
+        var exemplos = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+        exemplos.Items.AddRange(Exemplos);
+        exemplos.SelectedIndexChanged += (_, _) =>
+        {
+            if (exemplos.SelectedIndex > 0)
+            {
+                _expressao.Text = ((string)exemplos.SelectedItem!).Split("   —")[0];
+                _expressao.Focus();
+                _expressao.SelectionStart = _expressao.Text.Length;
+            }
+        };
+        exemplos.SelectedIndex = 0;
 
         var validar = Botao("Validar");
         validar.Click += (_, _) => ValidaEditor();
         _botaoConfirmar.Click += (_, _) => Confirma();
         var botoes = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        botoes.Controls.AddRange([validar, _botaoConfirmar]);
+        botoes.Controls.AddRange([validar, _botaoConfirmar, exemplos]);
 
         var painel = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         // Dock = Top empilha de baixo para cima na ordem de inclusão: adiciona do último para o primeiro.
@@ -228,7 +336,7 @@ internal sealed partial class JanelaPrincipal : Form
         painel.Controls.Add(new Label { Text = "Tipos aplicáveis declarados (nenhum marcado = usar os inferidos):", Dock = DockStyle.Top, Height = 22 });
         painel.Controls.Add(_validacao);
         painel.Controls.Add(_expressao);
-        painel.Controls.Add(new Label { Text = "Expressão (ex.: ia > 15 && idMU == 3):", Dock = DockStyle.Top, Height = 20, UseMnemonic = false });
+        painel.Controls.Add(new Label { Text = "Regra (ex.: ia > 15 && idMU == 3 · ia > 300 por 200ms · veja os exemplos):", Dock = DockStyle.Top, Height = 20, UseMnemonic = false });
         return Estilo.Quadro("❹ Editor de condição", painel);
     }
 
@@ -300,7 +408,7 @@ internal sealed partial class JanelaPrincipal : Form
     /// <summary>Confirmar (TR Evento 3, passo 2): gera o id, cria a fila e a thread e publica o novo vetor.</summary>
     private void Confirma()
     {
-        var r = _modulo.Gerencia.Cadastra(_expressao.Text, Declarados(), (int)_intervalo.Value);
+        var r = _modulo.Gerencia.Cadastra(_expressao.Text, Declarados(), (int)_intervalo.Value, _prioridade.SelectedIndex + 1);
         if (!r.Sucesso)
         {
             ValidaEditor();

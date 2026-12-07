@@ -1,6 +1,7 @@
 using System.Globalization;
 using Filtros.Core;
 using Filtros.Net;
+using Filtros.Net.Notificacao;
 using Filtros.Net.Persistencia;
 using Filtros.Net.Recepcao;
 using Filtros.Net.Saida;
@@ -12,14 +13,15 @@ internal static class Program
 {
     private const string Uso =
         "Uso: Filtros.exe [--porta 5400] [--m3 host[:5300]] [--ntp servidor|off] [--condicoes arquivo|off] [--udp]\n" +
-        "                 [--logs pasta|off] [--registrar-saida]\n\n" +
+        "                 [--logs pasta|off] [--registrar-saida] [--avisos off]\n\n" +
         "  --porta      porta em que o Módulo 4 escuta os emissores (padrão 5400)\n" +
         "  --m3         endereço do Módulo 3 (padrão 127.0.0.1:5300)\n" +
         "  --ntp        servidor NTP para o aviso de relógio (padrão a.ntp.br; aviso acima de 10 ms; off desliga)\n" +
         "  --condicoes  arquivo das condições gravadas (padrão %LOCALAPPDATA%\\Modulo4\\condicoes.json; off desliga)\n" +
         "  --udp        também escuta datagramas UDP na porta de recepção (contingência do contrato)\n" +
         "  --logs       pasta do log em disco (padrão %LOCALAPPDATA%\\Modulo4\\logs; off desliga)\n" +
-        "  --registrar-saida  grava também, em NDJSON, tudo o que é enviado ao Módulo 3";
+        "  --registrar-saida  grava também, em NDJSON, tudo o que é enviado ao Módulo 3\n" +
+        "  --avisos off desliga os avisos por WhatsApp/Telegram (configurados por variáveis de ambiente M4_*)";
 
     /// <summary>Ponto de entrada do Módulo 4 (TR-04 v1.2, Tabela 2.4.2.1, E1: carrega a configuração).</summary>
     [STAThread]
@@ -53,6 +55,7 @@ internal static class Program
         var udp = false;
         string? pastaLogs = ConfiguracaoGravadorLog.PastaPadrao;
         var registrarSaida = false;
+        var avisos = true;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -89,6 +92,9 @@ internal static class Program
                 case "--registrar-saida":
                     registrarSaida = true;
                     break;
+                case "--avisos":
+                    avisos = !Valor().Equals("off", StringComparison.OrdinalIgnoreCase);
+                    break;
                 default:
                     throw new ArgumentException($"Argumento desconhecido: {args[i]}");
             }
@@ -106,6 +112,7 @@ internal static class Program
             ServidorNtp = ntp,
             ArquivoCondicoes = condicoes,
             Udp = udp,
+            Notificacao = avisos ? ConfiguracaoAmbiente.Le() : null,
             Logs = pastaLogs is null ? null : new ConfiguracaoGravadorLog
             {
                 Pasta = pastaLogs,

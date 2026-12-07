@@ -33,6 +33,7 @@ internal sealed partial class JanelaPrincipal
         AtualizaIED(s);
         AtualizaEmissores(s);
         AtualizaBarra(s);
+        AtualizaModulos();
 
         // 3) Fila do log para o painel ❼.
         AtualizaLog();
@@ -80,6 +81,13 @@ internal sealed partial class JanelaPrincipal
             _ => ("VERIFICANDO...", Estilo.Cinza),
         };
 
+        (_avisos.Text, _avisos.ForeColor) = _modulo.Notificador switch
+        {
+            null => ("DESLIGADOS", Estilo.Cinza),
+            { UltimoErro: not null } n => ($"{n.Canais}: FALHA", Estilo.Vermelho),
+            var n => ($"{n.Canais} ✓ {n.Enviadas}", Estilo.Verde),
+        };
+
         var tudoBem = s.Servidor == EstadoServidor.Escutando && s.Enlace == EstadoEnlace.Conectado;
         _servidor.Parent!.BackColor = tudoBem ? Estilo.FundoOk : Estilo.FundoErro;
     }
@@ -94,14 +102,22 @@ internal sealed partial class JanelaPrincipal
                 c.Id, c.Descricao, string.Join(", ", c.Tipos), Nome(c.Estado), c.IdThread == 0 ? "—" : $"#{c.IdThread}",
                 (c.Ocorrencias - baseline.Ocorrencias).ToString("N0", CultureInfo.CurrentCulture),
                 (c.Suprimidos - baseline.Suprimidos).ToString("N0", CultureInfo.CurrentCulture),
-                $"{c.IntervaloMinimoMs} ms",
+                c.Temporal ? "—" : $"{c.IntervaloMinimoMs} ms",
+                c.Temporal ? $"{c.Disparadas} aberto(s) · {c.Episodios:N0}" : "— (simples)",
+                $"P{c.Prioridade}",
+                c.SilenciadaAte is { } ate ? $"silenciada até {ate:HH:mm}" : "ativos",
             ];
-        }, (linha, c) => linha.Cells[3].Style.ForeColor = c.Estado switch
+        }, (linha, c) =>
         {
-            EstadoCondicao.Ativa => Estilo.Verde,
-            EstadoCondicao.Pausada => Estilo.Ambar,
-            EstadoCondicao.Falha => Estilo.Vermelho,
-            _ => Estilo.Cinza,
+            linha.Cells[3].Style.ForeColor = c.Estado switch
+            {
+                EstadoCondicao.Ativa => Estilo.Verde,
+                EstadoCondicao.Pausada => Estilo.Ambar,
+                EstadoCondicao.Falha => Estilo.Vermelho,
+                _ => Estilo.Cinza,
+            };
+            linha.Cells[9].Style.ForeColor = c.Prioridade == 1 ? Estilo.Vermelho : c.Prioridade == 2 ? Estilo.Ambar : Estilo.Cinza;
+            linha.Cells[10].Style.ForeColor = c.SilenciadaAte is null ? Estilo.Verde : Estilo.Ambar;
         });
     }
 
@@ -253,11 +269,11 @@ internal sealed partial class JanelaPrincipal
         _ => modulo,
     };
 
-    /// <summary>chaveIED: idMU (número) ou "modulo#idOrigem".</summary>
     /// <summary>Desvio em ms abaixo de 1 s (escala do limite de 10 ms); em segundos acima disso.</summary>
     private static string TextoDesvio(double ms) =>
         ms < 1000 ? $"{ms:0} ms" : $"{ms / 1000:0.00} s";
 
+    /// <summary>chaveIED: idMU (número) ou "modulo#idOrigem".</summary>
     private static string NomeIED(string ied)
     {
         if (int.TryParse(ied, out _))

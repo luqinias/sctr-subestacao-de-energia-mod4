@@ -5,7 +5,7 @@ using Filtros.Net.Condicoes;
 namespace Filtros.Net.Persistencia;
 
 /// <summary>Uma condição gravada: o texto canônico, os tipos declarados e o intervalo mínimo.</summary>
-public sealed record CondicaoGravada(string Texto, IReadOnlyList<string> TiposDeclarados, int IntervaloMinimoMs);
+public sealed record CondicaoGravada(string Texto, IReadOnlyList<string> TiposDeclarados, int IntervaloMinimoMs, int Prioridade = 2);
 
 /// <summary>Conteúdo do arquivo: as condições e o maior id já usado (para não colidir na recarga).</summary>
 public sealed record ConteudoArquivoCondicoes(int UltimoId, IReadOnlyList<CondicaoGravada> Condicoes);
@@ -70,7 +70,7 @@ public sealed class ArquivoCondicoes
             gerencia.Condicoes
                 .Where(c => c.Estado is not (EstadoCondicao.Encerrando or EstadoCondicao.Encerrada))
                 .OrderBy(c => c.Id)
-                .Select(c => new CondicaoGravada(c.Descricao, c.Expressao.TiposDeclarados, c.IntervaloMinimoMs))
+                .Select(c => new CondicaoGravada(c.Descricao, c.Expressao.TiposDeclarados, c.IntervaloMinimoMs, c.Prioridade))
                 .ToArray());
         lock (_lock)
         {

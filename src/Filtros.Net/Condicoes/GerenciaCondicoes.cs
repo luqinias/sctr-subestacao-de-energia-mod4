@@ -48,8 +48,10 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
     /// Valida e cadastra (TR Evento 3, passo 2): gera o id, cria a fila e a thread e publica o novo vetor.
     /// Uma expressão inválida não ganha id.
     /// </summary>
-    public ResultadoCadastro Cadastra(string texto, IReadOnlyCollection<string>? tiposDeclarados = null, int intervaloMinimoMs = Contrato.IntervaloMinimoPadraoMs)
+    public ResultadoCadastro Cadastra(string texto, IReadOnlyCollection<string>? tiposDeclarados = null, int intervaloMinimoMs = Contrato.IntervaloMinimoPadraoMs, int prioridade = CondicaoAtiva.PrioridadePadrao)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(prioridade, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prioridade, 3);
         ArgumentOutOfRangeException.ThrowIfNegative(intervaloMinimoMs);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(intervaloMinimoMs, Contrato.IntervaloMinimoMaximoMs);
 
@@ -62,14 +64,46 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
         CondicaoAtiva condicao;
         lock (_lockEscrita)
         {
-            condicao = new CondicaoAtiva(_ids.Proximo(), validacao.Expressao!, intervaloMinimoMs, _amb);
+            condicao = new CondicaoAtiva(_ids.Proximo(), validacao.Expressao!, intervaloMinimoMs, _amb) { Prioridade = prioridade };
             condicao.Inicia();
             Volatile.Write(ref _vetor, [.. _vetor, condicao]);
         }
 
-        _amb.Log.Info($"Condição {condicao.Id} cadastrada: {condicao.Descricao} (tipos {string.Join(", ", condicao.Expressao.TiposAplicaveis)}; intervalo mínimo {intervaloMinimoMs} ms)");
+        _amb.Log.Info($"Condição {condicao.Id} cadastrada: {condicao.Descricao} (P{prioridade}; tipos {string.Join(", ", condicao.Expressao.TiposAplicaveis)}; intervalo mínimo {intervaloMinimoMs} ms)");
         Alterada?.Invoke();
         return new(condicao, []);
+    }
+
+    /// <summary>Muda a prioridade (P1 a P3) de uma condição em execução.</summary>
+    public bool DefinePrioridade(int id, int prioridade)
+    {
+        if (Busca(id) is not { } c || prioridade is < 1 or > 3)
+        {
+            return false;
+        }
+
+        c.Prioridade = prioridade;
+        _amb.Log.Info($"Condição {id} passou a P{prioridade}");
+        Alterada?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// Silencia (shelving, ISA-18.2) os avisos ao operador de uma condição por um tempo; zero tira o silêncio. A regra
+    /// continua avaliando, contando e enviando o 104/1: só o aviso fora da tela e o destaque na tela ficam suspensos.
+    /// </summary>
+    public bool Silencia(int id, TimeSpan duracao)
+    {
+        if (Busca(id) is not { } c)
+        {
+            return false;
+        }
+
+        c.SilenciadaAte = duracao > TimeSpan.Zero ? DateTimeOffset.Now + duracao : null;
+        _amb.Log.Info(duracao > TimeSpan.Zero
+            ? $"Condição {id} silenciada até {c.SilenciadaAte:HH:mm} (avisos suspensos; a regra continua avaliando)"
+            : $"Condição {id}: silêncio retirado");
+        return true;
     }
 
     public bool Pausa(int id)

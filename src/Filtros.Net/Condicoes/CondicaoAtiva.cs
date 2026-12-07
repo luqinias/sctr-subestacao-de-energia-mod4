@@ -22,12 +22,30 @@ public enum EstadoCondicao
 /// <summary>Pacote na fila de uma condição, com o instante de chegada (t0 do Evento 1).</summary>
 public readonly record struct ItemCondicao(Pacote Pacote, long ChegadaTicks);
 
+/// <summary>
+/// Disparo ou normalização de uma regra, para a interface e as notificações. Nas regras simples, só os disparos que
+/// geraram 104/1 (os suprimidos pela antirrajada não viram evento).
+/// </summary>
+public sealed record EventoRegra(
+    int IdCondicao,
+    string Descricao,
+    TipoTransicao Tipo,
+    string Origem,
+    string ChaveIED,
+    double DuracaoMs,
+    bool Temporal,
+    DateTimeOffset Instante,
+    int Prioridade = CondicaoAtiva.PrioridadePadrao,
+    bool Silenciada = false);
+
 /// <summary>Recursos compartilhados que as threads de condição usam.</summary>
+/// <param name="AoEvento">Opcional; chamado na thread da condição: deve só enfileirar.</param>
 public sealed record AmbienteCondicoes(
     Contadores Contadores,
     RegistroLog Log,
     FilaLimitada<Notificacao104> FilaSaida,
-    HistogramaLatencia LatenciaAvaliacao);
+    HistogramaLatencia LatenciaAvaliacao,
+    Action<EventoRegra>? AoEvento = null);
 
 /// <summary>
 /// Uma condição cadastrada, com a sua thread e a sua fila (TR-04 v1.2, req. 2.7, Evento 2 e Tabela 3.1.1).
@@ -41,7 +59,11 @@ public sealed class CondicaoAtiva : IDisposable
     private readonly CancellationTokenSource _cancelamento = new();
     private readonly Dictionary<string, long> _ultimoEnvioPorOrigem = new(StringComparer.Ordinal); // só a thread da condição usa
     private readonly long _intervaloMinimoTicks;
+    private readonly AvaliadorTemporal? _temporal;
+    private readonly List<Transicao> _transicoes = [];
     private int _estado;
+    private int _disparadas;
+    private long _episodios;
     private int _falhaInjetada;
     private int _atrasoInjetadoMs;
     private long _avaliados;
@@ -55,11 +77,31 @@ public sealed class CondicaoAtiva : IDisposable
         _amb = ambiente;
         _tipos = new HashSet<string>(expressao.TiposAplicaveis, StringComparer.Ordinal);
         Fila = new FilaLimitada<ItemCondicao>(Contrato.CapacidadeFilaCondicao);
+        _temporal = expressao.Temporal is null ? null : new AvaliadorTemporal(expressao, Stopwatch.Frequency);
         CriadaEm = DateTimeOffset.UtcNow;
         Thread = new Thread(Laco) { IsBackground = true, Name = $"Condição {id}" };
     }
 
+    public const int PrioridadePadrao = 2;
+
+    private int _prioridade = PrioridadePadrao;
+    private long _silenciadaAteTicks;
+
     public int Id { get; }
+
+    /// <summary>Prioridade do alarme (ISA-18.2): 1 = alta, 2 = média, 3 = baixa. Pode mudar em execução.</summary>
+    public int Prioridade
+    {
+        get => Volatile.Read(ref _prioridade);
+        set => Volatile.Write(ref _prioridade, value);
+    }
+
+    /// <summary>Fim do silêncio (shelving) dos avisos desta condição; null = não silenciada.</summary>
+    public DateTimeOffset? SilenciadaAte
+    {
+        get => Interlocked.Read(ref _silenciadaAteTicks) is var t && t > DateTimeOffset.Now.UtcTicks ? new DateTimeOffset(t, TimeSpan.Zero).ToLocalTime() : null;
+        set => Interlocked.Exchange(ref _silenciadaAteTicks, value?.UtcTicks ?? 0);
+    }
 
     public ExpressaoValidada Expressao { get; }
 
@@ -80,6 +122,15 @@ public sealed class CondicaoAtiva : IDisposable
 
     /// <summary>Pacotes avaliados por esta condição.</summary>
     public long Avaliados => Interlocked.Read(ref _avaliados);
+
+    /// <summary>Regra temporal (adicional A12)?</summary>
+    public bool Temporal => _temporal is not null;
+
+    /// <summary>Emissores com episódio aberto agora (persistência, contagem e agregado); prazos abertos nas formas apos.</summary>
+    public int Disparadas => Volatile.Read(ref _disparadas);
+
+    /// <summary>Disparos de uma regra temporal desde o cadastro.</summary>
+    public long Episodios => Interlocked.Read(ref _episodios);
 
     /// <summary>Verdadeiro se o pacote deve ir para a fila desta condição (TR Evento 1, passo j).</summary>
     public bool Aceita(string tipo) => Estado == EstadoCondicao.Ativa && _tipos.Contains(tipo);
@@ -158,15 +209,36 @@ public sealed class CondicaoAtiva : IDisposable
         var token = _cancelamento.Token;
         try
         {
-            while (Fila.Retira(out var item, token))
+            while (true)
             {
-                _liberada.Wait(token); // pausada: bloqueada aqui
-                if (Estado == EstadoCondicao.Encerrando)
+                // Regra com prazo (ausência/sequência): acorda no prazo mais próximo, mesmo sem pacote chegando.
+                var espera = Timeout.InfiniteTimeSpan;
+                if (_temporal?.ProximoPrazo is { } prazo)
                 {
-                    continue; // drena sem avaliar
+                    var ticks = Math.Max(0, prazo - Stopwatch.GetTimestamp());
+                    espera = TimeSpan.FromTicks(ticks * TimeSpan.TicksPerSecond / Stopwatch.Frequency);
                 }
 
-                Processa(item);
+                if (Fila.TentaRetirar(out var item, espera, token))
+                {
+                    _liberada.Wait(token); // pausada: bloqueada aqui
+                    if (Estado == EstadoCondicao.Encerrando)
+                    {
+                        continue; // drena sem avaliar
+                    }
+
+                    Processa(item);
+                }
+                else if (Fila.Completa)
+                {
+                    break; // fila fechada e vazia (remoção)
+                }
+
+                if (_temporal is not null && Estado == EstadoCondicao.Ativa)
+                {
+                    _temporal.Expira(Stopwatch.GetTimestamp(), _transicoes);
+                    AplicaTransicoes(Stopwatch.GetTimestamp());
+                }
             }
         }
         catch (OperationCanceledException)
@@ -199,15 +271,21 @@ public sealed class CondicaoAtiva : IDisposable
         }
 
         var pacote = item.Pacote;
-        var atendida = Expressao.Avalia(pacote, out var anomalia);
+        bool anomalia;
+        if (_temporal is not null)
+        {
+            _temporal.Expira(item.ChegadaTicks, _transicoes); // prazos vencidos antes deste pacote chegar
+            _temporal.Processa(pacote, item.ChegadaTicks, _transicoes, out anomalia);
+            AplicaTransicoes(item.ChegadaTicks);
+        }
+        else if (Expressao.Avalia(pacote, out anomalia))
+        {
+            RegistraOcorrencia(pacote, item.ChegadaTicks);
+        }
+
         if (anomalia)
         {
             _amb.Contadores.RegistraAnomaliaTipoCampo();
-        }
-
-        if (atendida)
-        {
-            RegistraOcorrencia(pacote, item.ChegadaTicks);
         }
 
         _amb.LatenciaAvaliacao.RegistraTicks(Stopwatch.GetTimestamp() - item.ChegadaTicks);
@@ -227,10 +305,51 @@ public sealed class CondicaoAtiva : IDisposable
         }
 
         _ultimoEnvioPorOrigem[origem] = agora;
+        Envia104(pacote, chegadaTicks);
+        _amb.AoEvento?.Invoke(new EventoRegra(Id, Descricao, TipoTransicao.Disparo, origem, pacote.ChaveIED, 0, false, DateTimeOffset.Now, Prioridade, SilenciadaAte is not null));
+    }
+
+    private void Envia104(Pacote pacote, long chegadaTicks)
+    {
         var notificacao = new Notificacao104(Id, Descricao, pacote.Tipo, pacote.Modulo, pacote.IdOrigem, pacote.Seq, chegadaTicks);
         if (_amb.FilaSaida.Publica(notificacao) != ResultadoPublicacao.Inserido)
         {
             _amb.Contadores.RegistraDescartadoFilaSaida(); // o mais antigo saiu (ou a fila já foi fechada)
         }
     }
+
+    /// <summary>
+    /// Regra temporal: cada disparo é uma ocorrência e um 104/1 (sem antirrajada: o episódio já limita a repetição);
+    /// a normalização fica no M4 (log, tela e notificação), sem pacote ao Módulo 3.
+    /// </summary>
+    private void AplicaTransicoes(long instanteTicks)
+    {
+        foreach (var t in _transicoes)
+        {
+            var origem = DescreveOrigem(t);
+            if (t.Tipo == TipoTransicao.Disparo)
+            {
+                Interlocked.Increment(ref _episodios);
+                _amb.Contadores.RegistraOcorrencia(Id, t.Pacote.ChaveIED, suprimida: false);
+                Envia104(t.Pacote, instanteTicks);
+                _amb.Log.Aviso($"Condição {Id} ({Descricao}) DISPAROU: {origem}");
+            }
+            else
+            {
+                _amb.Log.Info($"Condição {Id} ({Descricao}) normalizou: {origem}, após {t.DuracaoMs / 1000:0.0##} s");
+            }
+
+            _amb.AoEvento?.Invoke(new EventoRegra(Id, Descricao, t.Tipo, origem, t.Pacote.ChaveIED, t.DuracaoMs, true, DateTimeOffset.Now, Prioridade, SilenciadaAte is not null));
+        }
+
+        _transicoes.Clear();
+        Volatile.Write(ref _disparadas, _temporal!.Disparadas + _temporal.Pendentes);
+    }
+
+    private string DescreveOrigem(Transicao t) => Expressao.Temporal!.Forma switch
+    {
+        FormaTemporal.Ausencia => $"{t.Pacote.Tipo} {Expressao.Temporal.CampoCorrelacao} = {t.Origem} sem {Expressao.Temporal.TipoB} em {RegraTemporal.Duracao(Expressao.Temporal.JanelaMs)}",
+        FormaTemporal.Sequencia => $"{Expressao.Temporal.TipoA} → {t.Pacote.Tipo} com {Expressao.Temporal.CampoCorrelacao} = {t.Origem} em {t.DuracaoMs:0.#} ms",
+        _ => $"emissor {t.Origem} (IED {t.Pacote.ChaveIED})",
+    };
 }
