@@ -37,6 +37,7 @@ public sealed class Conexao
         Id = id;
         Cliente = cliente;
         _socket = cliente.Client;
+        // FSM Conexão: (início) → CONECTADA (aceita na porta 5400; _estado começa em 0 = Conectada)
         EndpointRemoto = _socket.RemoteEndPoint as IPEndPoint;
         _ultimoVistoTicks = Stopwatch.GetTimestamp();
     }
@@ -98,6 +99,7 @@ public sealed class Conexao
         var atual = Estado;
         if (atual is EstadoConexao.Conectada or EstadoConexao.Identificada or EstadoConexao.Atrasada)
         {
+            // FSM Conexão: CONECTADA → IDENTIFICADA → ATIVA (1º pacote válido) | ATRASADA → ATIVA (voltou a chegar pacote)
             TrocaEstado(atual, EstadoConexao.Ativa);
         }
     }
@@ -129,6 +131,7 @@ public sealed class Conexao
                 return false;
             }
 
+            // FSM Conexão: CONECTADA | ATIVA | ATRASADA → PERDIDA (3 s sem linha, FIN/RST ou erro de leitura)
             if (TrocaEstado(atual, EstadoConexao.Perdida))
             {
                 return true;
@@ -139,6 +142,7 @@ public sealed class Conexao
     internal void MarcaEncerrada(long agoraTicks)
     {
         Volatile.Write(ref _encerradaTicks, agoraTicks);
+        // FSM Conexão: PERDIDA → ENCERRADA (socket fechado, thread liberada)
         Volatile.Write(ref _estado, (int)EstadoConexao.Encerrada);
     }
 

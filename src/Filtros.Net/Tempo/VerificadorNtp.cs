@@ -180,10 +180,12 @@ public sealed class VerificadorNtp : IDisposable
 
             if (melhorDesvio is not { } desvioLocal)
             {
+                // FSM NTP: qualquer → SEM_RESPOSTA (o servidor não respondeu às 4 amostras)
                 return EstadoNtp.SemResposta;
             }
 
             Interlocked.Exchange(ref _desvioMicros, (long)(desvioLocal * 1000));
+            // FSM NTP: DESCONHECIDO | qualquer → SINCRONIZADO (|desvio| ≤ 10 ms) | DESSINCRONIZADO (> 10 ms)
             return Math.Abs(desvioLocal) <= _limiteMs ? EstadoNtp.Sincronizado : EstadoNtp.Dessincronizado;
         }
     }

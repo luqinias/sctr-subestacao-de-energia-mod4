@@ -196,6 +196,7 @@ internal sealed partial class JanelaPrincipal
         _filaSaida.Text = $"Fila de saída: {s.FilaSaidaPendentes}/{s.FilaSaidaCapacidade}";
         _descartes.Text = $"Descartes de fila: {s.Contadores.DescartadosFilaCondicao + s.Contadores.DescartadosFilaSaida:N0}" +
             (s.LogPerdidas > 0 ? $" · log perdeu {s.LogPerdidas:N0}" : string.Empty);
+        _estadoAplicacao.Text = "Aplicação: " + _modulo.Estado.Rotulo();
         _relogio.Text = s.Instante.ToString("HH:mm:ss", CultureInfo.CurrentCulture);
     }
 

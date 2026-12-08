@@ -263,6 +263,26 @@ Cada tarefa tem a sua thread, para que nenhuma trave as outras (requisito de tem
 | Receptor UDP | 0 ou 1 | Só com `--udp` (contingência do contrato) | — |
 | Interface | 1 (a da janela) | A cada 500 ms lê uma cópia dos contadores e redesenha | Nenhuma thread de trabalho toca na tela |
 
+### 2.1 Máquinas de estados
+
+O comportamento do módulo é descrito por máquinas de estados: cada uma diz em que estado algo está, que evento
+(caso de uso) o tira dali e para onde vai. Diagramas, tabelas e o link para a linha de cada transição estão em
+**[docs/MAQUINAS_DE_ESTADO.md](docs/MAQUINAS_DE_ESTADO.md)**.
+
+| Máquina | Estados | Quem muda o estado |
+|---|---|---|
+| Aplicação (TR 2.4.2.1) | E1 Inicialização → E3 Iniciando serviços → E4 Operação normal ⇄ E5 Operação degradada → E6 Encerramento; E2 Erro de inicialização | Inicialização, enlace com o M3, porta 5400, operador fechando |
+| Condição (TR 2.4.2.2) | CRIADA → ATIVA ⇄ PAUSADA → ENCERRANDO → ENCERRADA; RECUSADA; FALHA | Operador (cadastrar, pausar, retomar, remover) e exceção isolada |
+| Conexão (TR 2.4.2.3) | CONECTADA → IDENTIFICADA → ATIVA ⇄ ATRASADA → PERDIDA → ENCERRADA | Pacotes chegando, watchdog (2 s / 3 s), FIN/RST |
+| Emissor | ATIVO ⇄ ATRASADO → PERDIDO | Pacote válido e watchdog |
+| Regra temporal (por emissor) | NORMAL → PENDENTE → DISPARADA → NORMAL; AGUARDANDO_B | Valores do pacote, prazo `por T`, normalização (histerese) |
+| Enlace com o M3 | DESCONECTADO → CONECTANDO → CONECTADO | Conexão com o Módulo 3 (nova tentativa a cada 500 ms) |
+| Servidor / NTP | PARADO, ESCUTANDO, ERRO, ENCERRADO / SINCRONIZADO, DESSINCRONIZADO, SEM_RESPOSTA | Porta 5400 / consulta ao `a.ntp.br` |
+
+No código, cada transição tem na linha de cima um comentário `// FSM <máquina>: ORIGEM → DESTINO (evento)`: a busca
+por `// FSM` no VS Code (`Ctrl+Shift+F`) lista todas. O estado da aplicação aparece ao vivo na barra de status
+da janela (`Aplicação: E4 Operação normal`).
+
 ## 3. Instalar, compilar e testar
 
 Tudo roda no Windows 10/11. Uma vez só:

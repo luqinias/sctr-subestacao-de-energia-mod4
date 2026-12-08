@@ -72,6 +72,7 @@ public sealed class Emissor
     public VerificacaoSeq Verifica(long seq, string tipo, string? idComando, int idConexao, long agoraTicks)
     {
         Volatile.Write(ref _ultimoVistoTicks, agoraTicks);
+        // FSM Emissor: (novo) | ATRASADO | PERDIDO → ATIVO (chegou pacote válido do emissor)
         Estado = EstadoEmissor.Ativo;
         lock (_lock)
         {

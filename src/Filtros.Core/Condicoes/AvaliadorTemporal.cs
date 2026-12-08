@@ -100,6 +100,7 @@ public sealed class AvaliadorTemporal
             }
 
             _pendentes.Remove(chave);
+            // FSM Regra temporal: AGUARDANDO_B → DISPARADA (ausência: prazo venceu sem B) | descartado (sequência)
             if (_regra.Forma == FormaTemporal.Ausencia)
             {
                 saida.Add(new Transicao(TipoTransicao.Disparo, p.Pacote, chave, 0));
@@ -117,11 +118,14 @@ public sealed class AvaliadorTemporal
         {
             if (!verdadeira)
             {
+                // FSM Regra temporal: PENDENTE → NORMAL (cond voltou a falso antes de T: não dispara)
                 e.InicioVerdadeira = null;
                 return;
             }
 
+            // FSM Regra temporal: NORMAL → PENDENTE (cond ficou verdadeira; começa a contar o "por T")
             e.InicioVerdadeira ??= agora;
+            // FSM Regra temporal: PENDENTE → DISPARADA (verdadeira por T inteiro: 104/1 + evento)
             if (agora - e.InicioVerdadeira.Value >= _janelaTicks)
             {
                 Dispara(e, pacote, agora, saida);
@@ -133,6 +137,7 @@ public sealed class AvaliadorTemporal
         var normaliza = _regra.Normaliza is { } n
             ? ExpressaoValidada.AvaliaTermos(n, pacote, out _)
             : !verdadeira;
+        // FSM Regra temporal: DISPARADA → NORMAL (condição de normalização / histerese atendida)
         if (normaliza)
         {
             Normaliza(e, pacote, agora, saida);
@@ -175,6 +180,7 @@ public sealed class AvaliadorTemporal
 
     private void Borda(EstadoEmissor e, bool atende, Pacote pacote, long agora, List<Transicao> saida)
     {
+        // FSM Regra temporal (contagem/agregado): NORMAL → DISPARADA ao atender; DISPARADA → NORMAL ao deixar de atender
         if (atende && !e.Disparada)
         {
             Dispara(e, pacote, agora, saida);
@@ -211,12 +217,14 @@ public sealed class AvaliadorTemporal
                 return;
             }
 
+            // FSM Regra temporal (ausência/sequência): AGUARDANDO_B (chegou A; prazo T aberto)
             var prazo = agora + _janelaTicks;
             _pendentes[chave] = new Pendente(pacote, prazo);
             _prazos.Enqueue(chave, prazo);
             return;
         }
 
+        // FSM Regra temporal: AGUARDANDO_B → DISPARADA (sequência: B chegou no prazo) | encerrado (ausência)
         if (pacote.Tipo == _regra.TipoB && _pendentes.Remove(chave, out var p)
             && _regra.Forma == FormaTemporal.Sequencia && agora <= p.Prazo)
         {

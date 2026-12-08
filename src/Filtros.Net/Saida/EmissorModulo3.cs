@@ -320,6 +320,7 @@ public sealed class EmissorModulo3 : IDisposable
 
     private bool Conecta(CancellationToken token)
     {
+        // FSM Enlace M3: DESCONECTADO → CONECTANDO (tentativa; repete a cada 500 ms)
         Volatile.Write(ref _estado, (int)EstadoEnlace.Conectando);
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true, SendTimeout = _config.TempoLimiteEnvioMs };
         try
@@ -330,6 +331,7 @@ public sealed class EmissorModulo3 : IDisposable
             _socket = socket;
             _conectadoDesdeTicks = Stopwatch.GetTimestamp();
             Interlocked.Increment(ref _conexoes);
+            // FSM Enlace M3: CONECTANDO → CONECTADO (envia 104/1, 104/2 e 1/1)
             Volatile.Write(ref _estado, (int)EstadoEnlace.Conectado);
             _log.Info($"Enlace com o Módulo 3 ({Destino}) estabelecido");
             return true;
@@ -343,6 +345,7 @@ public sealed class EmissorModulo3 : IDisposable
                 _log.Aviso($"Módulo 3 ({Destino}) indisponível; nova tentativa a cada {_config.IntervaloReconexaoMs} ms");
             }
 
+            // FSM Enlace M3: CONECTANDO → DESCONECTADO (M3 indisponível)
             Volatile.Write(ref _estado, (int)EstadoEnlace.Desconectado);
             token.ThrowIfCancellationRequested();
             return false;
@@ -385,6 +388,7 @@ public sealed class EmissorModulo3 : IDisposable
         }
 
         socket.Dispose();
+        // FSM Enlace M3: CONECTADO → DESCONECTADO (M3 fechou a conexão ou envio falhou)
         Volatile.Write(ref _estado, (int)EstadoEnlace.Desconectado);
         Interlocked.Exchange(ref _tentativas, 0);
         if (motivo is not null)

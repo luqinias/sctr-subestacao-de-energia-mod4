@@ -58,6 +58,7 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
         var validacao = ValidadorCondicao.Valida(texto, tiposDeclarados);
         if (!validacao.Valida)
         {
+            // FSM Condição: CRIADA → RECUSADA (texto inválido: não ganha idCondicao)
             return new(null, validacao.Erros);
         }
 
@@ -65,6 +66,7 @@ public sealed class GerenciaCondicoes : IDestinoPacotes, IDisposable
         lock (_lockEscrita)
         {
             condicao = new CondicaoAtiva(_ids.Proximo(), validacao.Expressao!, intervaloMinimoMs, _amb) { Prioridade = prioridade };
+            // FSM Condição: CRIADA → ATIVA (validada, ganhou id; a thread começa a avaliar)
             condicao.Inicia();
             Volatile.Write(ref _vetor, [.. _vetor, condicao]);
         }

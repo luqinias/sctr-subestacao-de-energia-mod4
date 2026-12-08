@@ -35,6 +35,7 @@ internal static class Program
         }
         catch (ArgumentException e)
         {
+            // FSM Aplicação: E1 → E2 (argumento inválido: mostra o erro e encerra o processo)
             MessageBox.Show(e.Message + "\n\n" + Uso, "Módulo 4 – argumentos inválidos", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

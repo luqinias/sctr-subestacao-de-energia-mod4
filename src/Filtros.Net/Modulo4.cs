@@ -46,6 +46,7 @@ public sealed class Modulo4 : IDisposable
     private readonly ConteudoArquivoCondicoes? _gravado;
     private bool _persistindo;
     private bool _encerrado;
+    private int _fase = (int)EstadoAplicacao.Inicializacao; // FSM Aplicação: (início) → E1
 
     public Modulo4(ConfiguracaoModulo4? config = null, GeradorIdCondicao? ids = null)
     {
@@ -137,9 +138,34 @@ public sealed class Modulo4 : IDisposable
 
     public VerificadorNtp Ntp { get; }
 
+    /// <summary>
+    /// Estado atual da máquina da aplicação (TR Tabela 2.4.2.1). E4 e E5 vêm do enlace com o Módulo 3; E2, do servidor
+    /// sem conseguir abrir a porta.
+    /// </summary>
+    public EstadoAplicacao Estado
+    {
+        get
+        {
+            var fase = (EstadoAplicacao)Volatile.Read(ref _fase);
+            if (fase != EstadoAplicacao.OperacaoNormal)
+            {
+                return fase;
+            }
+
+            if (Servidor.Estado == EstadoServidor.Erro)
+            {
+                return EstadoAplicacao.ErroInicializacao; // FSM Aplicação: E4 → E2 (porta ocupada) e volta sozinha
+            }
+
+            // FSM Aplicação: E4 → E5 (enlace com o M3 caiu) | E5 → E4 (enlace restabelecido)
+            return EmissorM3.Estado == EstadoEnlace.Conectado ? EstadoAplicacao.OperacaoNormal : EstadoAplicacao.OperacaoDegradada;
+        }
+    }
+
     /// <summary>TR Tabela 2.4.2.1, E3: inicia a aceitadora, o watchdog e a thread de saída.</summary>
     public void Inicia()
     {
+        Volatile.Write(ref _fase, (int)EstadoAplicacao.IniciandoServicos); // FSM Aplicação: E1 → E3
         Gravador?.Inicia(); // primeiro: o cabeçalho do arquivo vem antes de tudo
         Notificador?.Inicia();
         Registrador?.Inicia();
@@ -149,12 +175,14 @@ public sealed class Modulo4 : IDisposable
         Udp?.Inicia();
         RecarregaCondicoes();
         Log.Info("Módulo 4 iniciado");
+        Volatile.Write(ref _fase, (int)EstadoAplicacao.OperacaoNormal); // FSM Aplicação: E3 → E4 (automática)
     }
 
     /// <summary>TR Tabela 2.4.2.1, E6: para a aceitação, encerra as condições e a saída e faz Join (req. 1.8).</summary>
     public bool Para(TimeSpan prazo)
     {
         var inicio = DateTime.UtcNow;
+        Volatile.Write(ref _fase, (int)EstadoAplicacao.Encerramento); // FSM Aplicação: E4 | E5 → E6 (operador fechou)
         TimeSpan Resta() => prazo - (DateTime.UtcNow - inicio) is var r && r > TimeSpan.Zero ? r : TimeSpan.Zero;
         // E6: grava as condições antes de encerrar as threads (depois o vetor fica vazio).
         if (_persistindo)

@@ -140,6 +140,7 @@ public sealed class CondicaoAtiva : IDisposable
     /// <summary>Pausa: o distribuidor deixa de publicar e a thread fica bloqueada (TR Tabela 2.4.2.2).</summary>
     internal bool Pausa()
     {
+        // FSM Condição: ATIVA → PAUSADA (operador pausou)
         if (Interlocked.CompareExchange(ref _estado, (int)EstadoCondicao.Pausada, (int)EstadoCondicao.Ativa) != (int)EstadoCondicao.Ativa)
         {
             return false;
@@ -151,6 +152,7 @@ public sealed class CondicaoAtiva : IDisposable
 
     internal bool Retoma()
     {
+        // FSM Condição: PAUSADA → ATIVA (operador retomou)
         if (Interlocked.CompareExchange(ref _estado, (int)EstadoCondicao.Ativa, (int)EstadoCondicao.Pausada) != (int)EstadoCondicao.Pausada)
         {
             return false;
@@ -171,6 +173,7 @@ public sealed class CondicaoAtiva : IDisposable
 
         if (atual != EstadoCondicao.Falha)
         {
+            // FSM Condição: ATIVA | PAUSADA → ENCERRANDO (operador removeu; FALHA continua FALHA até a thread sair)
             Volatile.Write(ref _estado, (int)EstadoCondicao.Encerrando);
         }
 
@@ -249,11 +252,13 @@ public sealed class CondicaoAtiva : IDisposable
         catch (Exception e)
 #pragma warning restore CA1031
         {
+            // FSM Condição: ATIVA → FALHA (exceção isolada nesta condição; as demais seguem)
             Volatile.Write(ref _estado, (int)EstadoCondicao.Falha);
             _amb.Log.Erro($"Condição {Id} ({Descricao}) em FALHA: {e.Message}. As demais condições seguem.");
             return;
         }
 
+        // FSM Condição: ENCERRANDO → ENCERRADA (fila drenada, a thread terminou)
         Volatile.Write(ref _estado, (int)EstadoCondicao.Encerrada);
     }
 

@@ -73,6 +73,7 @@ internal sealed partial class JanelaPrincipal : Form
     private readonly ToolStripStatusLabel _latencia = new();
     private readonly ToolStripStatusLabel _filaSaida = new();
     private readonly ToolStripStatusLabel _descartes = new();
+    private readonly ToolStripStatusLabel _estadoAplicacao = new();
     private readonly ToolStripStatusLabel _relogio = new() { Spring = true, TextAlign = ContentAlignment.MiddleRight };
 
     private readonly ToolStripMenuItem _menuAtraso = new("Atrasar a condição selecionada em 50 ms por pacote (T6)") { CheckOnClick = true };
@@ -101,7 +102,7 @@ internal sealed partial class JanelaPrincipal : Form
         principal.Controls.Add(MontaAbas(geral), 0, 1);
 
         var status = new StatusStrip();
-        status.Items.AddRange([_latencia, new ToolStripSeparator(), _filaSaida, new ToolStripSeparator(), _descartes, _relogio]);
+        status.Items.AddRange([_latencia, new ToolStripSeparator(), _filaSaida, new ToolStripSeparator(), _descartes, new ToolStripSeparator(), _estadoAplicacao, _relogio]);
 
         Controls.Add(principal);
         Controls.Add(status);

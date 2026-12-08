@@ -107,6 +107,7 @@ public sealed class ServidorRecepcao : IDisposable
             ok &= t.Join(resta > TimeSpan.Zero ? resta : TimeSpan.Zero);
         }
 
+        // FSM Servidor: ESCUTANDO | ERRO → ENCERRADO (encerramento ordenado, Join das threads)
         Volatile.Write(ref _estado, (int)EstadoServidor.Encerrado);
         return ok;
     }
@@ -188,6 +189,7 @@ public sealed class ServidorRecepcao : IDisposable
                 _listener = listener;
                 Volatile.Write(ref _portaEfetiva, ((IPEndPoint)listener.LocalEndpoint).Port);
                 UltimoErro = null;
+                // FSM Servidor: PARADO | ERRO → ESCUTANDO (porta aberta)
                 Volatile.Write(ref _estado, (int)EstadoServidor.Escutando);
                 _log.Info($"Servidor escutando em {_config.Endereco}:{PortaEfetiva}");
                 return true;
@@ -196,6 +198,7 @@ public sealed class ServidorRecepcao : IDisposable
             {
                 listener.Stop();
                 UltimoErro = $"Porta {_config.Porta} indisponível: {e.Message}";
+                // FSM Servidor: PARADO → ERRO (porta ocupada; nova tentativa a cada 500 ms)
                 Volatile.Write(ref _estado, (int)EstadoServidor.Erro);
                 if (!avisou)
                 {
@@ -275,6 +278,7 @@ public sealed class ServidorRecepcao : IDisposable
             // Só se o emissor não reapareceu por outra conexão.
             if (e.IdConexao == conexao.Id)
             {
+                // FSM Emissor: ATIVO | ATRASADO → PERDIDO (a conexão que o trazia caiu)
                 e.Estado = EstadoEmissor.Perdido;
             }
         }
@@ -318,6 +322,7 @@ public sealed class ServidorRecepcao : IDisposable
             var idade = agora - c.UltimoVistoTicks;
             if (idade >= perdida)
             {
+                // FSM Conexão: ATRASADA → PERDIDA (watchdog: 3 s sem linha)
                 if (c.MarcaPerdida())
                 {
                     _log.Aviso($"Conexão #{c.Id} ({c.EndpointRemoto}) PERDIDA: {_config.LimitePerdidaMs / 1000.0:0.#} s sem pacotes");
@@ -326,6 +331,7 @@ public sealed class ServidorRecepcao : IDisposable
             }
             else if (idade >= atrasada && estado == EstadoConexao.Ativa)
             {
+                // FSM Conexão: ATIVA → ATRASADA (watchdog: 2 s sem linha)
                 c.TrocaEstado(EstadoConexao.Ativa, EstadoConexao.Atrasada);
             }
         }
@@ -338,6 +344,7 @@ public sealed class ServidorRecepcao : IDisposable
             }
 
             var idade = agora - e.UltimoVistoTicks;
+            // FSM Emissor: ATIVO → ATRASADO (2 s sem pacote válido) → PERDIDO (3 s)
             e.Estado = idade >= perdida ? EstadoEmissor.Perdido
                 : idade >= atrasada ? EstadoEmissor.Atrasado
                 : EstadoEmissor.Ativo;
