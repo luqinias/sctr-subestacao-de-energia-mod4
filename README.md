@@ -26,7 +26,7 @@ O enunciado ("Sugestões de trabalho para a disciplina de STR", item 2.1-d) pede
 | R4 | (c) Identificar com base no recebimento dos dados do Módulo 1 | ✅ | Simulador ou MUs reais enviando; painel ❻ e contadores subindo |
 | R5 | (d) Relatório JSON ao Módulo 3 a cada 0,5 s | ✅ | Pacote `104/2` chegando no Módulo 3 (ou no mock, que mede o intervalo) |
 | E1 | Código-fonte em um repositório Git | ✅ | Este repositório |
-| E2 | Relatório técnico em PDF (requisitos de STR, diagramas, algoritmos; modelo da disciplina ou IEEE 830) | ⏳ | TR-04 v1.2 pronto; falta aplicar os ajustes finais e colocar em `docs/TR-04_Modulo4.pdf` |
+| E2 | Relatório técnico em PDF (requisitos de STR, diagramas, algoritmos; modelo da disciplina ou IEEE 830) | ✅ | [`docs/TR-04_Modulo4.pdf`](docs/TR-04_Modulo4.pdf) (TR-04 v1.3, versão final) |
 | E3 | Apresentação de 10 a 20 min demonstrando o funcionamento com o sistema todo | ⏳ | Dia da apresentação (seções 5 e 11) |
 
 ### R1. Regra = parâmetro + operador + valor
@@ -183,7 +183,7 @@ Os esquemas completos ficam em [`tests/integracao/schemas/`](tests/integracao/sc
 | A8 | **Métricas de tempo real**: p99 da avaliação (meta ≤ 5 ms) e do envio do 104/1 (meta ≤ 20 ms), e speedup 1 thread × N threads | Mostrar com números que as metas do TR são cumpridas | [`HistogramaLatencia.cs`](src/Filtros.Core/Estatistica/HistogramaLatencia.cs), [`BancadaSpeedup.cs`](src/Filtros.Net/Desempenho/BancadaSpeedup.cs) |
 | A9 | **Aviso de relógio (NTP)**: mede o desvio contra o `a.ntp.br` (melhor de 4 amostras) e avisa acima de 10 ms | Os `ts` só são comparáveis entre módulos com relógios sincronizados (seção 7) | [`VerificadorNtp.cs`](src/Filtros.Net/Tempo/VerificadorNtp.cs) |
 | A10 | **Contingência UDP** (`--udp`) | Plano B do contrato se o TCP não cumprir o tempo | [`ReceptorUdp.cs`](src/Filtros.Net/Recepcao/ReceptorUdp.cs) |
-| A11 | **Simuladores, mock do Módulo 3 e 262 testes automatizados** | Testar sem depender dos colegas e reproduzir os testes T1–T17 (seções 11 e 12) | [`tests/`](tests/) |
+| A11 | **Simuladores, mock do Módulo 3 e 264 testes automatizados** | Testar sem depender dos colegas e reproduzir os testes T1–T17 (seções 11 e 12) | [`tests/`](tests/) |
 | A12 | **Regras temporais (motor CEP leve)**: persistência (`por 200ms`), histerese (`normaliza`), contagem e agregados em janela deslizante (`conta`, `media`, `max`, `min`), sequência e **ausência dentro do prazo** (`apos A sem B em T`) | Detectar o que um pacote sozinho não mostra: sobrecorrente sustentada, oscilação, comando de chave sem resposta. Inspirado em CEP (Esper, Flink CEP) e nos atributos de alarme da ISA-18.2 (seção 6.2) | [`AvaliadorTemporal.cs`](src/Filtros.Core/Condicoes/AvaliadorTemporal.cs), [`RegraTemporal.cs`](src/Filtros.Core/Condicoes/RegraTemporal.cs) |
 | A13 | **Interface por módulo**: abas M1 (medições e gráfico de corrente ao vivo com os limites das regras), M2 (eventos de proteção), M6 (chaves e tempo de resposta dos comandos), M3 (comandos do operador), eventos das regras e monitor de pacotes | Ver o que chega de cada módulo, organizado e identificado (seção 6.1) | [`MonitorModulos.cs`](src/Filtros.Net/Monitoramento/MonitorModulos.cs), [`JanelaPrincipal.Modulos.cs`](src/Filtros.App/JanelaPrincipal.Modulos.cs), [`GraficoCorrentes.cs`](src/Filtros.App/GraficoCorrentes.cs) |
 | A14 | **Avisos ao operador por WhatsApp (Cloud API) e Telegram**: disparos (agrupados), normalizações, regra nova/removida/em falha, enlace caído; limite por minuto; thread própria | O operador fica sabendo mesmo longe da tela (seção 6.4) | [`Notificador.cs`](src/Filtros.Net/Notificacao/Notificador.cs), [`Canais.cs`](src/Filtros.Net/Notificacao/Canais.cs) |
@@ -421,8 +421,15 @@ Como funciona:
   aciona o registrador de perturbações.
 - **Silenciar (*shelving*):** o botão **Silenciar ▾** suspende os avisos de uma regra por 5 min, 15 min ou 1 h.
   A regra **continua avaliando, contando e mandando o `104/1`**; só o aviso ao operador e o destaque ficam suspensos.
-- **Reconhecimento:** todo disparo novo fica em negrito e PENDENTE na aba **Eventos das regras** até o operador
-  reconhecer (botão ou duplo clique). O título da aba mostra quantos faltam.
+- **Reconhecimento:** na aba **Eventos das regras**, os disparos que funcionam como alarme (de regras **temporais**,
+  um por episódio, e de regras **P1**) ficam em negrito e PENDENTE até o operador reconhecer. Os disparos de regras
+  simples P2/P3, que podem ser frequentes (um a cada 104/1), aparecem como "informativo". Botões:
+  - **Reconhecer selecionado** (ou duplo clique): só o evento selecionado;
+  - **Reconhecer a regra**: todos os pendentes da regra do evento selecionado;
+  - **Reconhecer todos**: todos os pendentes.
+
+  O título da aba mostra quantos faltam. Reconhecer é só da tela do M4: não envia nada ao Módulo 3 e não muda a
+  contagem, o 104/1, o 104/2 nem os avisos.
 
 ### 6.4 Avisos por WhatsApp e Telegram
 
@@ -714,7 +721,7 @@ src/
                   Monitoramento/ (visão por módulo, registrador de perturbações), Notificacao/ (WhatsApp, Telegram)
   Filtros.App/    interface Windows Forms (abas, gráfico) e leitura da linha de comando (o executável Filtros.exe)
 tests/
-  Filtros.Tests/  testes unitários e de integração (xUnit, 262 testes)
+  Filtros.Tests/  testes unitários e de integração (xUnit, 264 testes)
   integracao/     simuladores dos emissores e do Módulo 3, verifica_saida.py e reproduz.py (Python)
 docs/
   TR-04_Modulo4.pdf   reporte técnico (versão final)

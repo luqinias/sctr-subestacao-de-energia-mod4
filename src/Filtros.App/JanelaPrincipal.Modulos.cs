@@ -70,13 +70,15 @@ internal sealed partial class JanelaPrincipal
         _abaM3.Controls.Add(Estilo.Quadro("Comandos de chave recebidos (102/10 do Módulo 2 e do operador no Módulo 3) e a resposta do Módulo 6", _gradeComandos));
         var reconhecer = new Button { Text = "Reconhecer selecionado", AutoSize = true, Height = 30 };
         reconhecer.Click += (_, _) => Reconhece(selecionado: true);
+        var reconhecerRegra = new Button { Text = "Reconhecer a regra", AutoSize = true, Height = 30 };
+        reconhecerRegra.Click += (_, _) => ReconheceRegra();
         var reconhecerTodos = new Button { Text = "Reconhecer todos", AutoSize = true, Height = 30 };
         reconhecerTodos.Click += (_, _) => Reconhece(selecionado: false);
         _gradeEventos.CellDoubleClick += (_, _) => Reconhece(selecionado: true);
         var barraEventos = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        barraEventos.Controls.AddRange([reconhecer, reconhecerTodos, new Label
+        barraEventos.Controls.AddRange([reconhecer, reconhecerRegra, reconhecerTodos, new Label
         {
-            Text = "Disparo novo fica em destaque até o operador reconhecer (ISA-18.2). Duplo clique também reconhece. Regras silenciadas não pedem reconhecimento.",
+            Text = "Pedem reconhecimento (negrito) os disparos de regras temporais e P1; os de regras simples P2/P3 são informativos. Reconhecer é só da tela: não vai ao Módulo 3 nem muda os avisos.",
             AutoSize = true, Margin = new Padding(12, 8, 0, 0), ForeColor = Estilo.Cinza,
         }]);
         var eventos = new Panel { Dock = DockStyle.Fill };
@@ -168,7 +170,7 @@ internal sealed partial class JanelaPrincipal
         var ativos = m.Protecao.Count(e => e.Fim is null);
         _abaM2.Text = ativos > 0 ? $"M2 · Proteção ({ativos} ativo)" : $"M2 · Proteção ({m.Protecao.Count})";
         var agora = DateTimeOffset.Now;
-        Recarrega(_gradeProtecao, m.Protecao.Count * 31 + ativos + (int)agora.ToUnixTimeSeconds(), m.Protecao, e =>
+        Recarrega(_gradeProtecao, m.Protecao.Count * 31 + ativos + (int)agora.ToUnixTimeSeconds(), m.Protecao, e => e.IdEvento, e =>
         [
             e.IdEvento, e.IdMU, $"F{e.Funcao}", N(e.CorrenteA), N(e.PickupA), Hora(e.Inicio), e.Fim is { } f ? Hora(f) : "—",
             e.Fim is null ? "ATIVO" : "encerrado", Idade((e.Fim ?? agora) - e.Inicio),
@@ -196,7 +198,7 @@ internal sealed partial class JanelaPrincipal
         var manuais = m.Comandos.Count(c => c.Modulo == "3");
         _abaM3.Text = $"M3 · Comandos ({manuais} manual)";
         var assinatura = m.Comandos.Count * 7919 + m.Comandos.Count(c => c.Resultado is not null);
-        Recarrega(_gradeComandos, assinatura, m.Comandos, c =>
+        Recarrega(_gradeComandos, assinatura, m.Comandos, c => c.IdComando, c =>
         [
             c.IdComando, c.Modulo == "3" ? "operador (M3)" : "proteção (M2)", c.IdChave, c.Acao, c.Origem, Hora(c.Quando),
             c.Resultado ?? "aguardando", c.RespostaMs is { } r ? $"{r:0.0} ms" : "—",
@@ -211,19 +213,19 @@ internal sealed partial class JanelaPrincipal
         _abaRegras.Text = pendentes > 0 ? $"Eventos das regras ({pendentes} a reconhecer)"
             : abertas > 0 ? $"Eventos das regras ({abertas} em aberto)" : $"Eventos das regras ({m.EventosRegras.Count})";
         var assinatura = m.EventosRegras.Count == 0 ? 0 : HashCode.Combine(m.EventosRegras.Count, m.EventosRegras[0].Id, pendentes);
-        Recarrega(_gradeEventos, assinatura, m.EventosRegras, x =>
+        Recarrega(_gradeEventos, assinatura, m.EventosRegras, x => x.Id, x =>
         {
             var e = x.Evento;
             return
             [
                 Hora(e.Instante), $"P{e.Prioridade}", e.IdCondicao, e.Descricao, e.Tipo == TipoTransicao.Disparo ? "DISPAROU" : "normalizou",
                 e.Origem, e.ChaveIED, e.Tipo == TipoTransicao.Normalizacao ? $"{e.DuracaoMs / 1000:0.0##} s" : "—",
-                e.Tipo == TipoTransicao.Normalizacao ? "—" : e.Silenciada ? "silenciada" : x.ReconhecidoEm is { } r ? $"ok {Hora(r)[..8]}" : "PENDENTE",
+                e.Tipo == TipoTransicao.Normalizacao ? "—" : e.Silenciada ? "silenciada" : !x.ExigeReconhecimento ? "informativo"
+                    : x.ReconhecidoEm is { } r ? $"ok {Hora(r)[..8]}" : "PENDENTE",
             ];
         }, (linha, x) =>
         {
-            linha.Tag = x.Id;
-            var cor = x.Evento.Tipo == TipoTransicao.Normalizacao || x.Evento.Silenciada ? Estilo.Cinza
+            var cor = x.Evento.Tipo == TipoTransicao.Normalizacao || x.Evento.Silenciada || !x.ExigeReconhecimento ? Estilo.Cinza
                 : x.Evento.Prioridade == 1 ? Estilo.Vermelho : Estilo.Ambar;
             linha.Cells[1].Style.ForeColor = cor;
             linha.Cells[4].Style.ForeColor = cor;
@@ -245,6 +247,33 @@ internal sealed partial class JanelaPrincipal
             _modulo.Log.Info($"Operador reconheceu {n} disparo(s)");
         }
 
+        LiberaSelecao();
+    }
+
+    /// <summary>Reconhece de uma vez todos os pendentes da regra do evento selecionado.</summary>
+    private void ReconheceRegra()
+    {
+        if (_gradeEventos.SelectedRows.Count != 1 || _gradeEventos.SelectedRows[0].Tag is not long idEvento)
+        {
+            return;
+        }
+
+        var (n, idCondicao) = _modulo.Monitor.ReconheceRegraDoEvento(idEvento);
+        if (n > 0)
+        {
+            _modulo.Log.Info($"Operador reconheceu {n} disparo(s) da condição {idCondicao}");
+        }
+
+        LiberaSelecao();
+    }
+
+    /// <summary>
+    /// Depois de reconhecer, solta a seleção: enquanto há linha selecionada a lista fica ancorada nela, e sem
+    /// seleção volta a mostrar os eventos mais recentes no topo.
+    /// </summary>
+    private void LiberaSelecao()
+    {
+        _gradeEventos.ClearSelection();
         _assinaturas.Remove(_gradeEventos);
     }
 
@@ -258,7 +287,7 @@ internal sealed partial class JanelaPrincipal
         _assinaturaPacotes = m.PacotesVistos;
         var modulo = _filtroPacotes.SelectedIndex switch { 1 => "1", 2 => "2", 3 => "3", 4 => "6", _ => null };
         var itens = m.Pacotes.Where(p => modulo is null || p.Pacote.Modulo == modulo).ToArray();
-        Recarrega(_gradePacotes, -1, itens, p =>
+        Recarrega(_gradePacotes, -1, itens, p => $"{p.Pacote.ChaveEmissor}|{p.Pacote.Tipo}|{p.Pacote.Seq}", p =>
         [
             Hora(p.Quando), NomeModulo(p.Pacote.Modulo), p.Pacote.Tipo, p.Pacote.IdOrigem, p.Pacote.Seq, p.Resumo,
         ]);
@@ -269,10 +298,12 @@ internal sealed partial class JanelaPrincipal
     private readonly Dictionary<DataGridView, int> _assinaturas = [];
 
     /// <summary>
-    /// Recria as linhas de uma lista (mais recente em cima) só quando a assinatura muda; -1 força. Mantém a
-    /// rolagem, para o operador conseguir ler sem a lista pular.
+    /// Recria as linhas de uma lista (mais recente em cima) só quando a assinatura muda; -1 força. Cada linha leva
+    /// a chave do seu item (<see cref="DataGridViewRow.Tag"/>): a seleção acompanha o item, não a posição, e a rolagem
+    /// mantém o item selecionado no mesmo lugar da tela mesmo quando chegam itens novos acima dele. Sem seleção, a
+    /// rolagem fica na mesma linha, para o operador conseguir ler sem a lista pular.
     /// </summary>
-    private void Recarrega<T>(DataGridView grade, int assinatura, IReadOnlyList<T> itens, Func<T, object[]> valores, Action<DataGridViewRow, T>? estilo = null)
+    private void Recarrega<T>(DataGridView grade, int assinatura, IReadOnlyList<T> itens, Func<T, object> chave, Func<T, object[]> valores, Action<DataGridViewRow, T>? estilo = null)
     {
         if (assinatura != -1 && _assinaturas.TryGetValue(grade, out var anterior) && anterior == assinatura)
         {
@@ -281,20 +312,36 @@ internal sealed partial class JanelaPrincipal
 
         _assinaturas[grade] = assinatura;
         var topo = grade.FirstDisplayedScrollingRowIndex;
+        var selecionada = grade.SelectedRows.Count == 1 ? grade.SelectedRows[0] : null;
+        var chaveSelecionada = selecionada?.Tag;
+        var distanciaDoTopo = selecionada is null ? 0 : selecionada.Index - topo; // posição do item na tela
+
         grade.SuspendLayout();
         grade.Rows.Clear();
+        DataGridViewRow? reencontrada = null;
         foreach (var item in itens)
         {
             var linha = grade.Rows[grade.Rows.Add(valores(item))];
+            linha.Tag = chave(item);
             estilo?.Invoke(linha, item);
+            if (chaveSelecionada is not null && Equals(linha.Tag, chaveSelecionada))
+            {
+                reencontrada = linha;
+            }
         }
 
-        if (topo > 0 && topo < grade.Rows.Count)
+        grade.ClearSelection(); // tira a seleção automática da primeira linha
+        if (reencontrada is not null)
+        {
+            reencontrada.Selected = true;
+            var novoTopo = Math.Clamp(reencontrada.Index - distanciaDoTopo, 0, Math.Max(0, grade.Rows.Count - 1));
+            grade.FirstDisplayedScrollingRowIndex = novoTopo;
+        }
+        else if (topo > 0 && topo < grade.Rows.Count)
         {
             grade.FirstDisplayedScrollingRowIndex = topo;
         }
 
-        grade.ClearSelection();
         grade.ResumeLayout();
     }
 

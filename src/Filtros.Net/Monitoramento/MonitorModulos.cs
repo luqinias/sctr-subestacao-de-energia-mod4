@@ -36,10 +36,19 @@ public sealed record PacoteMonitorado(DateTimeOffset Quando, Pacote Pacote)
         .Select(kv => $"{kv.Key}={kv.Value}"));
 }
 
-/// <summary>Evento de regra na tela, com o reconhecimento do operador (ISA-18.2: alarme novo fica destacado até ser reconhecido).</summary>
+/// <summary>
+/// Evento de regra na tela, com o reconhecimento do operador (ISA-18.2: alarme novo fica destacado até ser
+/// reconhecido). Só pedem reconhecimento os disparos que funcionam como alarme: os de regras temporais (um por
+/// episódio) e os de regras P1. Os disparos de regras simples P2/P3 (um a cada 104/1, que pode ser frequente)
+/// são informativos. O reconhecimento é só da tela do M4: não vai ao Módulo 3 nem afeta contagem e avisos.
+/// </summary>
 public sealed record EventoMonitorado(long Id, EventoRegra Evento, DateTimeOffset? ReconhecidoEm)
 {
-    public bool PendenteDeReconhecimento => Evento.Tipo == TipoTransicao.Disparo && ReconhecidoEm is null && !Evento.Silenciada;
+    /// <summary>Disparo que pede reconhecimento (regra temporal ou P1, não silenciada).</summary>
+    public bool ExigeReconhecimento =>
+        Evento.Tipo == TipoTransicao.Disparo && !Evento.Silenciada && (Evento.Temporal || Evento.Prioridade == 1);
+
+    public bool PendenteDeReconhecimento => ExigeReconhecimento && ReconhecidoEm is null;
 }
 
 /// <summary>Cópia de tudo o que o monitor guarda, para a interface.</summary>
@@ -115,7 +124,24 @@ public sealed class MonitorModulos : IDestinoPacotes
     }
 
     /// <summary>Reconhece um disparo (id do evento) ou todos os pendentes (null); devolve quantos reconheceu.</summary>
-    public int Reconhece(long? id = null)
+    public int Reconhece(long? id = null) => Reconhece(e => id is null || e.Id == id);
+
+    /// <summary>
+    /// Reconhece todos os disparos pendentes da mesma regra do evento indicado; devolve quantos reconheceu e o id
+    /// da regra (0 se o evento não existe mais na lista).
+    /// </summary>
+    public (int Quantidade, int IdCondicao) ReconheceRegraDoEvento(long idEvento)
+    {
+        int idCondicao;
+        lock (_lock)
+        {
+            idCondicao = _eventosRegras.FirstOrDefault(e => e.Id == idEvento)?.Evento.IdCondicao ?? 0;
+        }
+
+        return idCondicao == 0 ? (0, 0) : (Reconhece(e => e.Evento.IdCondicao == idCondicao), idCondicao);
+    }
+
+    private int Reconhece(Func<EventoMonitorado, bool> filtro)
     {
         var agora = DateTimeOffset.Now;
         var n = 0;
@@ -123,7 +149,7 @@ public sealed class MonitorModulos : IDestinoPacotes
         {
             for (var no = _eventosRegras.First; no is not null; no = no.Next)
             {
-                if ((id is null || no.Value.Id == id) && no.Value.PendenteDeReconhecimento)
+                if (filtro(no.Value) && no.Value.PendenteDeReconhecimento)
                 {
                     no.Value = no.Value with { ReconhecidoEm = agora };
                     n++;

@@ -66,7 +66,7 @@ public sealed class AlarmesTests : IDisposable
     {
         var monitor = new MonitorModulos(DestinoVazio.Instancia);
         EventoRegra Disparo(bool silenciada = false) =>
-            new(1, "ia > 300", TipoTransicao.Disparo, "1#1", "1", 0, false, DateTimeOffset.Now, 2, silenciada);
+            new(1, "ia > 300 por 200ms", TipoTransicao.Disparo, "1#1", "1", 0, true, DateTimeOffset.Now, 2, silenciada);
         monitor.RegistraEvento(Disparo());
         monitor.RegistraEvento(Disparo());
         monitor.RegistraEvento(Disparo(silenciada: true)); // silenciada não pede reconhecimento
@@ -78,6 +78,43 @@ public sealed class AlarmesTests : IDisposable
         Assert.Equal(1, monitor.Reconhece(antes.Last(e => e.PendenteDeReconhecimento).Id));
         Assert.Equal(1, monitor.Reconhece());
         Assert.DoesNotContain(monitor.Instantaneo().EventosRegras, e => e.PendenteDeReconhecimento);
+    }
+
+    [Fact]
+    public void So_temporais_e_P1_pedem_reconhecimento()
+    {
+        var monitor = new MonitorModulos(DestinoVazio.Instancia);
+        EventoRegra Disparo(bool temporal, int prioridade) =>
+            new(1, "r", TipoTransicao.Disparo, "1#1", "1", 0, temporal, DateTimeOffset.Now, prioridade);
+        monitor.RegistraEvento(Disparo(temporal: false, prioridade: 2)); // simples P2: informativo
+        monitor.RegistraEvento(Disparo(temporal: false, prioridade: 3)); // simples P3: informativo
+        monitor.RegistraEvento(Disparo(temporal: false, prioridade: 1)); // simples P1: pede
+        monitor.RegistraEvento(Disparo(temporal: true, prioridade: 3));  // temporal: pede
+
+        var eventos = monitor.Instantaneo().EventosRegras;
+
+        Assert.Equal(2, eventos.Count(e => !e.ExigeReconhecimento));
+        Assert.Equal(2, eventos.Count(e => e.PendenteDeReconhecimento));
+        Assert.Equal(0, monitor.Reconhece(eventos.First(e => !e.ExigeReconhecimento).Id)); // informativo não "reconhece"
+    }
+
+    [Fact]
+    public void Reconhecer_a_regra_reconhece_todos_os_pendentes_dela()
+    {
+        var monitor = new MonitorModulos(DestinoVazio.Instancia);
+        EventoRegra Disparo(int idCondicao) =>
+            new(idCondicao, "r", TipoTransicao.Disparo, "1#1", "1", 0, true, DateTimeOffset.Now);
+        monitor.RegistraEvento(Disparo(3));
+        monitor.RegistraEvento(Disparo(3));
+        monitor.RegistraEvento(Disparo(3));
+        monitor.RegistraEvento(Disparo(5));
+
+        var umDaRegra3 = monitor.Instantaneo().EventosRegras.First(e => e.Evento.IdCondicao == 3).Id;
+
+        Assert.Equal((3, 3), monitor.ReconheceRegraDoEvento(umDaRegra3));
+        var pendentes = monitor.Instantaneo().EventosRegras.Where(e => e.PendenteDeReconhecimento).ToArray();
+        Assert.Equal(5, Assert.Single(pendentes).Evento.IdCondicao); // a regra 5 continua pendente
+        Assert.Equal((0, 0), monitor.ReconheceRegraDoEvento(999_999));
     }
 
     [Fact]
