@@ -30,7 +30,7 @@ public sealed class CanalWhatsApp : ICanalNotificacao
     public CanalWhatsApp(string token, string idNumero, IReadOnlyList<string> destinatarios, string? template = null,
         string idioma = "pt_BR", string versaoApi = "v22.0", string urlBase = "https://graph.facebook.com", HttpClient? http = null)
     {
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        _http = http ?? ClienteHttp.Cria();
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         _url = $"{urlBase.TrimEnd('/')}/{versaoApi}/{idNumero}/messages";
         _destinatarios = destinatarios;
@@ -122,7 +122,7 @@ public sealed class CanalTelegram : ICanalNotificacao
 
     public CanalTelegram(string token, IReadOnlyList<string> chats, string urlBase = "https://api.telegram.org", HttpClient? http = null)
     {
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        _http = http ?? ClienteHttp.Cria();
         _url = $"{urlBase.TrimEnd('/')}/bot{token}/sendMessage";
         _chats = chats;
     }
