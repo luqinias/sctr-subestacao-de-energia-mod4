@@ -103,9 +103,6 @@ public sealed class EmissorModulo3 : IDisposable
     /// <summary>104/1 enviados depois de esperar a volta do enlace (fora do p99 do envio).</summary>
     public long RetidosNaQueda => Interlocked.Read(ref _retidosNaQueda);
 
-    /// <summary>Tentativas de conexão sem sucesso.</summary>
-    public long TentativasFalhas => Interlocked.Read(ref _tentativas);
-
     public string Destino => $"{_config.Host}:{_config.Porta}";
 
     /// <summary>

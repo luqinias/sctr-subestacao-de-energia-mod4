@@ -41,8 +41,6 @@ public static class CatalogoCampos
     /// <summary>Campos do cabeçalho comum, presentes em todo pacote (TR Tabela 3.4.1.2).</summary>
     public static IReadOnlyList<string> CamposCabecalho { get; } = ["tipo", "versao", "modulo", "idOrigem", "seq", "ts"];
 
-    public static bool TipoConhecido(string tipo) => PorTipo.ContainsKey(tipo);
-
     /// <summary>Campos do tipo, com o cabeçalho comum primeiro.</summary>
     public static IReadOnlyList<DefinicaoCampo> CamposDoTipo(string tipo) =>
         PorTipo.TryGetValue(tipo, out var campos) ? campos : [];

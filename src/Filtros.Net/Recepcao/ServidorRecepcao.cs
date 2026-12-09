@@ -226,7 +226,6 @@ public sealed class ServidorRecepcao : IDisposable
             {
                 var resultado = leitor.Proxima(out var linha);
                 var agora = Stopwatch.GetTimestamp(); // t0 do Evento 1
-                conexao.AtualizaBytes(leitor.BytesLidos);
                 if (resultado == ResultadoLeitura.Fim)
                 {
                     break;

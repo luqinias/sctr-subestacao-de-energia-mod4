@@ -27,7 +27,6 @@ public sealed class Conexao
     private long _ultimoVistoTicks;
     private long _encerradaTicks;
     private int _estado;
-    private long _bytesRecebidos;
     private long _linhasInvalidas;
     private long _pacotesRecebidos;
     private int _fechada;
@@ -58,8 +57,6 @@ public sealed class Conexao
     public long UltimoVistoTicks => Volatile.Read(ref _ultimoVistoTicks);
 
     public long EncerradaTicks => Volatile.Read(ref _encerradaTicks);
-
-    public long BytesRecebidos => Interlocked.Read(ref _bytesRecebidos);
 
     public long LinhasInvalidas => Interlocked.Read(ref _linhasInvalidas);
 
@@ -113,8 +110,6 @@ public sealed class Conexao
     /// conexão, contrariando o req. 1.1 (descartar sem derrubar a conexão).
     /// </summary>
     internal void RenovaVivacidade(long agoraTicks) => Volatile.Write(ref _ultimoVistoTicks, agoraTicks);
-
-    internal void AtualizaBytes(long total) => Interlocked.Exchange(ref _bytesRecebidos, total);
 
     /// <summary>Troca de estado só se o atual for o esperado (receptor e watchdog podem disputar).</summary>
     internal bool TrocaEstado(EstadoConexao de, EstadoConexao para) =>

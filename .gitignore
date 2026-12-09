@@ -1,15 +1,17 @@
-# Agentes e especificação (ficam só na máquina local)
+# Agentes (ficam só na máquina local)
 .claude/
 .specify/
-specs/
 CLAUDE.md
 
 # Fontes do TR: no repositório fica só a versão final em PDF
 docs/*
 !docs/TR-04_Modulo4.pdf
+!docs/MAQUINAS_DE_ESTADO.md
+!docs/maquinas-de-estado/
 
 # Guia de estudo para a defesa (material pessoal, só local)
 docs/estudo/
+specs/002-guia-estudo-defesa/
 
 # .NET
 bin/

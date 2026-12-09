@@ -65,9 +65,6 @@ public sealed record RegraTemporal(
             + $" {(Forma == FormaTemporal.Ausencia ? "sem" : "com")} {TipoB} em {Duracao(JanelaMs)} por {CampoCorrelacao}",
     };
 
-    /// <summary>Verdadeiro nas formas em que um disparo abre um episódio que depois normaliza.</summary>
-    public bool TemEpisodio => Forma is FormaTemporal.Persistencia or FormaTemporal.Contagem or FormaTemporal.Agregado;
-
     public static string NomeFuncao(FuncaoAgregado f) => f switch
     {
         FuncaoAgregado.Media => "media",
